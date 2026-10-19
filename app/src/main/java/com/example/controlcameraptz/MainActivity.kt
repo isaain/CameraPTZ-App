@@ -18,6 +18,7 @@ import android.view.PixelCopy
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -53,10 +54,6 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayerThermal: MediaPlayer? = null
     private val ptzController = PTZController()
 
-    // URLs RTSP del sistema (Canal 1 Visible + Canal 2 Térmico)
-    private val rtspRgbUrl = "rtsp://admin:admin@192.168.1.108:554/cam/realmonitor?channel=1&subtype=0"
-    private val rtspThermalUrl = "rtsp://admin:admin@192.168.1.108:554/cam/realmonitor?channel=2&subtype=0"
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -66,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         setupPtzModes()
         setupSwitches()
         setupTouchPad()
+        setupIpField()
         initLibVlcStreams()
     }
 
@@ -144,6 +142,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupIpField() {
+        val etIp = findViewById<EditText>(R.id.etIpVideo)
+        if (etIp.text.isEmpty() || etIp.text.toString() == "rtsp://192.168.1.108:554") {
+            etIp.setText("rtsp://admin:admin123@192.168.1.108:554")
+        }
+
+        etIp.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_NULL) {
+                updatePtzCredentialsFromUi()
+                reloadStreams()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     private fun setupTouchPad() {
         // Movimientos continuos táctiles (Press & Hold para mover, Release para detener)
         setupPtzButton(R.id.btnUp, "Up")
@@ -211,6 +226,48 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    private fun getStreamUrl(channel: Int): String {
+        val input = findViewById<EditText>(R.id.etIpVideo).text.toString().trim()
+        if (input.isEmpty()) {
+            return "rtsp://admin:admin123@192.168.1.108:554/cam/realmonitor?channel=$channel&subtype=0"
+        }
+
+        if (input.contains("channel=")) {
+            return input.replace(Regex("channel=\\d+"), "channel=$channel")
+        }
+
+        var clean = input
+        if (!clean.startsWith("rtsp://") && !clean.startsWith("http://")) {
+            clean = "rtsp://$clean"
+        }
+
+        val scheme = clean.substringBefore("://")
+        val rest = clean.substringAfter("://")
+        val hostAndPort = rest.substringBefore("/")
+
+        val host = hostAndPort.substringBefore(":")
+        val port = if (hostAndPort.contains(":")) hostAndPort.substringAfter(":") else "554"
+
+        return "$scheme://$host:$port/cam/realmonitor?channel=$channel&subtype=0"
+    }
+
+    private fun reloadStreams() {
+        val url1 = getStreamUrl(1)
+        val url2 = getStreamUrl(2)
+
+        mediaPlayerRgb?.media = Media(libVLC, Uri.parse(url1)).apply {
+            setHWDecoderEnabled(true, false)
+        }
+        mediaPlayerRgb?.play()
+
+        mediaPlayerThermal?.media = Media(libVLC, Uri.parse(url2)).apply {
+            setHWDecoderEnabled(true, false)
+        }
+        mediaPlayerThermal?.play()
+
+        Toast.makeText(this, "Reconectando flujos RTSP...", Toast.LENGTH_SHORT).show()
     }
 
     private fun takeDualPhoto() {
@@ -388,11 +445,14 @@ class MainActivity : AppCompatActivity() {
 
         libVLC = LibVLC(this, options)
 
+        val url1 = getStreamUrl(1)
+        val url2 = getStreamUrl(2)
+
         // Stream RGB (Canal 1)
         val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
         mediaPlayerRgb = MediaPlayer(libVLC).apply {
             attachViews(layoutRgb, null, false, false)
-            media = Media(libVLC, Uri.parse(rtspRgbUrl)).apply {
+            media = Media(libVLC, Uri.parse(url1)).apply {
                 setHWDecoderEnabled(true, false)
             }
             play()
@@ -402,7 +462,7 @@ class MainActivity : AppCompatActivity() {
         val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
         mediaPlayerThermal = MediaPlayer(libVLC).apply {
             attachViews(layoutThermal, null, false, false)
-            media = Media(libVLC, Uri.parse(rtspThermalUrl)).apply {
+            media = Media(libVLC, Uri.parse(url2)).apply {
                 setHWDecoderEnabled(true, false)
             }
             play()
