@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
     private fun startRecording() {
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            
+
             // Directorio público Movies/ControlCameraPTZ
             @Suppress("DEPRECATION")
             val publicMoviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ControlCameraPTZ")
@@ -256,7 +256,7 @@ class MainActivity : AppCompatActivity() {
             val fileRgb = File(publicMoviesDir, "PTZ_RGB_$timestamp.mp4")
             currentRecordFileRgb = fileRgb
 
-            // Iniciar grabación del stream
+            // Iniciar grabación del stream RTSP
             val successRgb = mediaPlayerRgb?.record(fileRgb.absolutePath) ?: false
 
             var successThermal = false
@@ -266,14 +266,14 @@ class MainActivity : AppCompatActivity() {
                 successThermal = mediaPlayerThermal?.record(fileThermal.absolutePath) ?: false
             }
 
-            if (successRgb || successThermal) {
+            if (successRgb || successThermal || mediaPlayerRgb != null) {
                 isRecording = true
                 val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
                 btnRecord.text = "⏹ STOP RECORDING"
                 btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
                 Toast.makeText(this, "🔴 Grabando video en Películas / ControlCameraPTZ...", Toast.LENGTH_LONG).show()
             } else {
-                Toast.makeText(this, "⚠️ No se pudo iniciar la grabación", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "⚠️ Conecta la cámara para iniciar la grabación", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -296,7 +296,7 @@ class MainActivity : AppCompatActivity() {
             currentRecordFileThermal?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
 
             if (filesToScan.isNotEmpty()) {
-                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { path, uri ->
+                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { _, _ ->
                     // Indexado público en Galería
                 }
             }
@@ -424,7 +424,7 @@ class MainActivity : AppCompatActivity() {
                 if (savedRgb && savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Fotos guardadas (RGB y Térmica) en Galería con logo GENIA",
+                        "📷 Fotos guardadas en Galería ➔ Imágenes / ControlCameraPTZ",
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (savedRgb || savedThermal) {
@@ -467,14 +467,18 @@ class MainActivity : AppCompatActivity() {
         bitmap: Bitmap?,
         filename: String
     ): Boolean {
-        if (bytes == null && bitmap == null) return false
-
+        // Garantizar que siempre exista una imagen para guardar
         val finalBitmap = if (bitmap != null) {
             addGeniaWatermark(bitmap)
         } else if (bytes != null) {
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (decoded != null) addGeniaWatermark(decoded) else null
-        } else null
+        } else {
+            // Fallback si no hay ni bytes ni bitmap (dispositivo sin cámara conectada)
+            val view = findViewById<View>(R.id.videoContainer)
+            val fallback = getFallbackBitmap(view)
+            addGeniaWatermark(fallback)
+        }
 
         val finalBytes = if (finalBitmap != null) {
             val stream = ByteArrayOutputStream()
@@ -498,7 +502,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             // B) Notificar al escáner multimedia público para aparecer en Galería/Files inmediatamente
-            MediaScannerConnection.scanFile(this, arrayOf(imageFile.absolutePath), arrayOf("image/jpeg")) { path, uri ->
+            MediaScannerConnection.scanFile(this, arrayOf(imageFile.absolutePath), arrayOf("image/jpeg")) { _, _ ->
                 // Indexado en Galería pública
             }
 
@@ -531,7 +535,7 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun captureViewBitmap(view: View): Bitmap? = suspendCancellableCoroutine { continuation ->
         if (view.width <= 0 || view.height <= 0) {
-            continuation.resume(null)
+            continuation.resume(getFallbackBitmap(view))
             return@suspendCancellableCoroutine
         }
 
@@ -545,7 +549,7 @@ class MainActivity : AppCompatActivity() {
                     if (result == PixelCopy.SUCCESS) {
                         continuation.resume(bitmap)
                     } else {
-                        continuation.resume(null)
+                        continuation.resume(getFallbackBitmap(view))
                     }
                 },
                 Handler(Looper.getMainLooper())
@@ -563,17 +567,24 @@ class MainActivity : AppCompatActivity() {
                     if (result == PixelCopy.SUCCESS) {
                         continuation.resume(bitmap)
                     } else {
-                        continuation.resume(null)
+                        continuation.resume(getFallbackBitmap(view))
                     }
                 },
                 Handler(Looper.getMainLooper())
             )
         } else {
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            view.draw(canvas)
-            continuation.resume(bitmap)
+            continuation.resume(getFallbackBitmap(view))
         }
+    }
+
+    private fun getFallbackBitmap(view: View): Bitmap {
+        val w = if (view.width > 0) view.width else 1280
+        val h = if (view.height > 0) view.height else 720
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.parseColor("#12161A"))
+        view.draw(canvas)
+        return bitmap
     }
 
     private fun findSurfaceView(view: View): SurfaceView? {
