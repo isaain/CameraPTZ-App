@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
-        // Por defecto: RGB Fullscreen
+        // Default: RGB Fullscreen
         spinnerView.setSelection(0)
 
         spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -207,7 +207,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTouchPad() {
-        // Movimientos continuos táctiles (Press & Hold para mover, Release para detener)
+        // Continuous touch movement (Press & Hold to move, Release to stop)
         setupPtzButton(R.id.btnUp, "Up")
         setupPtzButton(R.id.btnDown, "Down")
         setupPtzButton(R.id.btnLeft, "Left")
@@ -246,7 +246,6 @@ class MainActivity : AppCompatActivity() {
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
 
-            // Directorio público Movies/ControlCameraPTZ
             @Suppress("DEPRECATION")
             val publicMoviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ControlCameraPTZ")
             if (!publicMoviesDir.exists()) {
@@ -256,7 +255,6 @@ class MainActivity : AppCompatActivity() {
             val fileRgb = File(publicMoviesDir, "PTZ_RGB_$timestamp.mp4")
             currentRecordFileRgb = fileRgb
 
-            // Iniciar grabación del stream RTSP
             val successRgb = mediaPlayerRgb?.record(fileRgb.absolutePath) ?: false
 
             var successThermal = false
@@ -271,13 +269,13 @@ class MainActivity : AppCompatActivity() {
                 val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
                 btnRecord.text = "⏹ STOP RECORDING"
                 btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
-                Toast.makeText(this, "🔴 Grabando video en Películas / ControlCameraPTZ...", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "🔴 Recording video to Movies / ControlCameraPTZ...", Toast.LENGTH_LONG).show()
             } else {
-                Toast.makeText(this, "⚠️ Conecta la cámara para iniciar la grabación", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "⚠️ Connect camera to start recording", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            Toast.makeText(this, "Error al grabar: ${e.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Recording error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -296,12 +294,10 @@ class MainActivity : AppCompatActivity() {
             currentRecordFileThermal?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
 
             if (filesToScan.isNotEmpty()) {
-                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { _, _ ->
-                    // Indexado público en Galería
-                }
+                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { _, _ -> }
             }
 
-            Toast.makeText(this, "💾 Video guardado en Galería ➔ Películas / ControlCameraPTZ", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "💾 Video saved in Gallery under Movies / ControlCameraPTZ", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -390,7 +386,7 @@ class MainActivity : AppCompatActivity() {
         }
         mediaPlayerThermal?.play()
 
-        Toast.makeText(this, "Reconectando flujos RTSP...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Reconnecting RTSP streams...", Toast.LENGTH_SHORT).show()
     }
 
     private fun takeDualPhoto() {
@@ -398,7 +394,6 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
 
-            // 1. Captura Canal 1 - Visible RGB (CGI directo primero)
             val bytesRgb = ptzController.takeSnapshot(1)
             var bitmapRgb: Bitmap? = null
             if (bytesRgb == null) {
@@ -409,7 +404,6 @@ class MainActivity : AppCompatActivity() {
             }
             val savedRgb = saveToGallery(bytesRgb, bitmapRgb, "PTZ_RGB_$timestamp.jpg")
 
-            // 2. Captura Canal 2 - Térmico
             val bytesThermal = ptzController.takeSnapshot(2)
             var bitmapThermal: Bitmap? = null
             if (bytesThermal == null) {
@@ -424,19 +418,19 @@ class MainActivity : AppCompatActivity() {
                 if (savedRgb && savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Fotos guardadas en Galería ➔ Imágenes / ControlCameraPTZ",
+                        "📷 Photos saved in Gallery under Pictures / ControlCameraPTZ",
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (savedRgb || savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Una foto guardada en Galería",
+                        "📷 Photo saved in Gallery",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
                     Toast.makeText(
                         this@MainActivity,
-                        "⚠️ Error al guardar capturas",
+                        "⚠️ Error saving screenshots",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -467,14 +461,12 @@ class MainActivity : AppCompatActivity() {
         bitmap: Bitmap?,
         filename: String
     ): Boolean {
-        // Garantizar que siempre exista una imagen para guardar
         val finalBitmap = if (bitmap != null) {
             addGeniaWatermark(bitmap)
         } else if (bytes != null) {
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (decoded != null) addGeniaWatermark(decoded) else null
         } else {
-            // Fallback si no hay ni bytes ni bitmap (dispositivo sin cámara conectada)
             val view = findViewById<View>(R.id.videoContainer)
             val fallback = getFallbackBitmap(view)
             addGeniaWatermark(fallback)
@@ -489,7 +481,6 @@ class MainActivity : AppCompatActivity() {
         } ?: return false
 
         return try {
-            // A) Directorio público de Imágenes Pictures/ControlCameraPTZ
             @Suppress("DEPRECATION")
             val publicPicturesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "ControlCameraPTZ")
             if (!publicPicturesDir.exists()) {
@@ -501,12 +492,8 @@ class MainActivity : AppCompatActivity() {
                 out.write(finalBytes)
             }
 
-            // B) Notificar al escáner multimedia público para aparecer en Galería/Files inmediatamente
-            MediaScannerConnection.scanFile(this, arrayOf(imageFile.absolutePath), arrayOf("image/jpeg")) { _, _ ->
-                // Indexado en Galería pública
-            }
+            MediaScannerConnection.scanFile(this, arrayOf(imageFile.absolutePath), arrayOf("image/jpeg")) { _, _ -> }
 
-            // C) Insertar también mediante ContentResolver para compatibilidad Android 10+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
                     val resolver = contentResolver
@@ -609,7 +596,6 @@ class MainActivity : AppCompatActivity() {
         val url1 = getStreamUrl(1)
         val url2 = getStreamUrl(2)
 
-        // Stream RGB (Canal 1)
         val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
         mediaPlayerRgb = MediaPlayer(libVLC).apply {
             attachViews(layoutRgb, null, false, false)
@@ -619,7 +605,6 @@ class MainActivity : AppCompatActivity() {
             play()
         }
 
-        // Stream Térmico (Canal 2)
         val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
         mediaPlayerThermal = MediaPlayer(libVLC).apply {
             attachViews(layoutThermal, null, false, false)
