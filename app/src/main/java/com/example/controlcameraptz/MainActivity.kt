@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayerThermal: MediaPlayer? = null
     private val ptzController = PTZController()
     private var isRecording = false
-    private var isDarkMode = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,7 +75,6 @@ class MainActivity : AppCompatActivity() {
         setupTouchPad()
         setupRecordButton()
         setupPanelToggle()
-        setupThemeToggle()
         setupIpField()
         initLibVlcStreams()
     }
@@ -131,7 +129,7 @@ class MainActivity : AppCompatActivity() {
         val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
         val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
 
-        val options = arrayOf("RGB (Full)", "Thermal (Full)", "Dual Split")
+        val options = arrayOf("RGB", "Thermal", "Dual Split")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
@@ -160,57 +158,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupThemeToggle() {
-        val btnToggleTheme = findViewById<Button>(R.id.btnToggleTheme)
-        btnToggleTheme?.setOnClickListener {
-            isDarkMode = !isDarkMode
-            applyTheme(isDarkMode)
-        }
-    }
 
-    private fun applyTheme(dark: Boolean) {
-        val rootLayout = findViewById<View>(R.id.rootLayout)
-        val topBar = findViewById<View>(R.id.topBar)
-        val controlPanel = findViewById<View>(R.id.controlPanel)
-        val btnToggleTheme = findViewById<Button>(R.id.btnToggleTheme)
-        val etIp = findViewById<EditText>(R.id.etIpVideo)
-
-        val tvViewLabel = findViewById<TextView>(R.id.tvViewLabel)
-        val tvHideDataLabel = findViewById<TextView>(R.id.tvHideDataLabel)
-        val tvAiLabel = findViewById<TextView>(R.id.tvAiLabel)
-        val tvOptMagLabel = findViewById<TextView>(R.id.tvOptMagLabel)
-        val tvOptMagValue = findViewById<TextView>(R.id.tvOptMagValue)
-
-        if (dark) {
-            rootLayout?.setBackgroundColor(Color.parseColor("#121212"))
-            topBar?.setBackgroundColor(Color.parseColor("#16191C"))
-            controlPanel?.setBackgroundColor(Color.parseColor("#16191C"))
-            etIp?.setBackgroundColor(Color.parseColor("#1E2328"))
-            etIp?.setTextColor(Color.parseColor("#00FF88"))
-
-            tvViewLabel?.setTextColor(Color.parseColor("#AAAAAA"))
-            tvHideDataLabel?.setTextColor(Color.parseColor("#AAAAAA"))
-            tvAiLabel?.setTextColor(Color.parseColor("#AAAAAA"))
-            tvOptMagLabel?.setTextColor(Color.parseColor("#888888"))
-            tvOptMagValue?.setTextColor(Color.parseColor("#FFFFFF"))
-
-            btnToggleTheme?.text = "☀️ LIGHT"
-        } else {
-            rootLayout?.setBackgroundColor(Color.parseColor("#EAECEF"))
-            topBar?.setBackgroundColor(Color.parseColor("#FFFFFF"))
-            controlPanel?.setBackgroundColor(Color.parseColor("#FFFFFF"))
-            etIp?.setBackgroundColor(Color.parseColor("#E1E4E8"))
-            etIp?.setTextColor(Color.parseColor("#007ACC"))
-
-            tvViewLabel?.setTextColor(Color.parseColor("#333333"))
-            tvHideDataLabel?.setTextColor(Color.parseColor("#333333"))
-            tvAiLabel?.setTextColor(Color.parseColor("#333333"))
-            tvOptMagLabel?.setTextColor(Color.parseColor("#666666"))
-            tvOptMagValue?.setTextColor(Color.parseColor("#121212"))
-
-            btnToggleTheme?.text = "🌙 DARK"
-        }
-    }
 
     private fun setupPanelToggle() {
         val controlPanel = findViewById<View>(R.id.controlPanel)
@@ -268,7 +216,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupIpField() {
         val etIp = findViewById<EditText>(R.id.etIpVideo)
         if (etIp.text.isEmpty() || etIp.text.toString() == "rtsp://192.168.1.108:554") {
-            etIp.setText("rtsp://admin:admin123@192.168.1.108:554")
+            etIp.setText("rtsp://admin:admin@192.168.1.108:554")
         }
 
         etIp.setOnEditorActionListener { _, actionId, _ ->
@@ -338,7 +286,7 @@ class MainActivity : AppCompatActivity() {
                 val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
                 btnRecord.text = "⏹ STOP RECORDING"
                 btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
-                Toast.makeText(this, "🔴 Recording video to Movies / ControlCameraPTZ...", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "🔴 Recording video", Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "⚠️ Connect camera to start recording", Toast.LENGTH_SHORT).show()
             }
@@ -368,7 +316,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            Toast.makeText(this, "💾 Video saved in Gallery under Movies / ControlCameraPTZ", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "💾 Video saved", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -421,7 +369,7 @@ class MainActivity : AppCompatActivity() {
     private fun getStreamUrl(channel: Int): String {
         val input = findViewById<EditText>(R.id.etIpVideo).text.toString().trim()
         if (input.isEmpty()) {
-            return "rtsp://admin:admin123@192.168.1.108:554/cam/realmonitor?channel=$channel&subtype=0"
+            return "rtsp://admin:admin@192.168.1.108:554/cam/realmonitor?channel=$channel&subtype=0"
         }
 
         if (input.contains("channel=")) {
@@ -489,13 +437,13 @@ class MainActivity : AppCompatActivity() {
                 if (savedRgb && savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Photos saved in Gallery under Pictures / ControlCameraPTZ",
+                        "📷 Photos saved",
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (savedRgb || savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Photo saved in Gallery",
+                        "📷 Photo saved",
                         Toast.LENGTH_LONG
                     ).show()
                 } else {
