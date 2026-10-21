@@ -63,6 +63,9 @@ class MainActivity : AppCompatActivity() {
     private val ptzController = PTZController()
     private var isRecording = false
 
+    private var currentRecordFileRgb: File? = null
+    private var currentRecordFileThermal: File? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -241,22 +244,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecording() {
         try {
-            val moviesDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
-            val recordFolder = File(moviesDir, "ControlCameraPTZ")
-            if (!recordFolder.exists()) {
-                recordFolder.mkdirs()
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            
+            // Directorio público Movies/ControlCameraPTZ
+            @Suppress("DEPRECATION")
+            val publicMoviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ControlCameraPTZ")
+            if (!publicMoviesDir.exists()) {
+                publicMoviesDir.mkdirs()
             }
 
+            val fileRgb = File(publicMoviesDir, "PTZ_RGB_$timestamp.mp4")
+            currentRecordFileRgb = fileRgb
+
             // Iniciar grabación del stream
-            val successRgb = mediaPlayerRgb?.record(recordFolder.absolutePath) ?: false
-            val successThermal = mediaPlayerThermal?.record(recordFolder.absolutePath) ?: false
+            val successRgb = mediaPlayerRgb?.record(fileRgb.absolutePath) ?: false
+
+            var successThermal = false
+            if (findViewById<FrameLayout>(R.id.frameThermal).visibility == View.VISIBLE) {
+                val fileThermal = File(publicMoviesDir, "PTZ_Thermal_$timestamp.mp4")
+                currentRecordFileThermal = fileThermal
+                successThermal = mediaPlayerThermal?.record(fileThermal.absolutePath) ?: false
+            }
 
             if (successRgb || successThermal) {
                 isRecording = true
                 val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
                 btnRecord.text = "⏹ STOP RECORDING"
                 btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
-                Toast.makeText(this, "🔴 Grabando video...", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "🔴 Grabando video en Películas / ControlCameraPTZ...", Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this, "⚠️ No se pudo iniciar la grabación", Toast.LENGTH_SHORT).show()
             }
@@ -276,17 +291,17 @@ class MainActivity : AppCompatActivity() {
             btnRecord.text = "🔴 RECORD VIDEO"
             btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E2328"))
 
-            val moviesDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
-            val recordFolder = File(moviesDir, "ControlCameraPTZ")
-            if (recordFolder.exists()) {
-                val files = recordFolder.listFiles()
-                if (files != null && files.isNotEmpty()) {
-                    val paths = files.map { it.absolutePath }.toTypedArray()
-                    MediaScannerConnection.scanFile(this, paths, null, null)
+            val filesToScan = mutableListOf<String>()
+            currentRecordFileRgb?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
+            currentRecordFileThermal?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
+
+            if (filesToScan.isNotEmpty()) {
+                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { path, uri ->
+                    // Indexado público en Galería
                 }
             }
 
-            Toast.makeText(this, "💾 Video guardado en Películas / ControlCameraPTZ", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "💾 Video guardado en Galería ➔ Películas / ControlCameraPTZ", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -454,7 +469,6 @@ class MainActivity : AppCompatActivity() {
     ): Boolean {
         if (bytes == null && bitmap == null) return false
 
-        // Procesar bitmap con marca de agua GENIA
         val finalBitmap = if (bitmap != null) {
             addGeniaWatermark(bitmap)
         } else if (bytes != null) {
@@ -468,48 +482,46 @@ class MainActivity : AppCompatActivity() {
             stream.toByteArray()
         } else {
             bytes
-        }
+        } ?: return false
 
-        // 1. Intentar guardar en MediaStore (Galería pública)
-        try {
-            val resolver = contentResolver
-            val contentValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
-                put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ControlCameraPTZ")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-            }
-
-            val imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-            if (imageUri != null) {
-                resolver.openOutputStream(imageUri)?.use { outputStream ->
-                    if (finalBytes != null) {
-                        outputStream.write(finalBytes)
-                    }
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    contentValues.clear()
-                    contentValues.put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    resolver.update(imageUri, contentValues, null, null)
-                }
-                return true
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        // 2. Fallback de Almacenamiento Externo de la App (garantiza que NUNCA falle)
         return try {
-            val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
-            val file = File(dir, filename)
-            FileOutputStream(file).use { out ->
-                if (finalBytes != null) {
-                    out.write(finalBytes)
+            // A) Directorio público de Imágenes Pictures/ControlCameraPTZ
+            @Suppress("DEPRECATION")
+            val publicPicturesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "ControlCameraPTZ")
+            if (!publicPicturesDir.exists()) {
+                publicPicturesDir.mkdirs()
+            }
+
+            val imageFile = File(publicPicturesDir, filename)
+            FileOutputStream(imageFile).use { out ->
+                out.write(finalBytes)
+            }
+
+            // B) Notificar al escáner multimedia público para aparecer en Galería/Files inmediatamente
+            MediaScannerConnection.scanFile(this, arrayOf(imageFile.absolutePath), arrayOf("image/jpeg")) { path, uri ->
+                // Indexado en Galería pública
+            }
+
+            // C) Insertar también mediante ContentResolver para compatibilidad Android 10+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val resolver = contentResolver
+                    val contentValues = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ControlCameraPTZ")
+                    }
+                    val imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+                    if (imageUri != null) {
+                        resolver.openOutputStream(imageUri)?.use { out ->
+                            out.write(finalBytes)
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
                 }
             }
+
             true
         } catch (e: Exception) {
             e.printStackTrace()
