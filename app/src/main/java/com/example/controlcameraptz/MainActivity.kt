@@ -63,9 +63,6 @@ class MainActivity : AppCompatActivity() {
     private val ptzController = PTZController()
     private var isRecording = false
 
-    private var currentRecordFileRgb: File? = null
-    private var currentRecordFileThermal: File? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -77,6 +74,7 @@ class MainActivity : AppCompatActivity() {
         setupSwitches()
         setupTouchPad()
         setupRecordButton()
+        setupPanelToggle()
         setupIpField()
         initLibVlcStreams()
     }
@@ -157,6 +155,37 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    private fun setupPanelToggle() {
+        val controlPanel = findViewById<View>(R.id.controlPanel)
+        val btnTogglePanel = findViewById<Button>(R.id.btnTogglePanel)
+        val btnShowPanelFloating = findViewById<Button>(R.id.btnShowPanelFloating)
+
+        fun hidePanel() {
+            controlPanel?.visibility = View.GONE
+            btnShowPanelFloating?.visibility = View.VISIBLE
+            btnTogglePanel?.text = "SHOW PANEL ◀"
+            Toast.makeText(this, "Control Panel Hidden (100% Fullscreen Video)", Toast.LENGTH_SHORT).show()
+        }
+
+        fun showPanel() {
+            controlPanel?.visibility = View.VISIBLE
+            btnShowPanelFloating?.visibility = View.GONE
+            btnTogglePanel?.text = "HIDE PANEL ▶"
+        }
+
+        btnTogglePanel?.setOnClickListener {
+            if (controlPanel?.visibility == View.VISIBLE) {
+                hidePanel()
+            } else {
+                showPanel()
+            }
+        }
+
+        btnShowPanelFloating?.setOnClickListener {
+            showPanel()
         }
     }
 
@@ -244,24 +273,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRecording() {
         try {
-            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-
             @Suppress("DEPRECATION")
             val publicMoviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ControlCameraPTZ")
             if (!publicMoviesDir.exists()) {
                 publicMoviesDir.mkdirs()
             }
 
-            val fileRgb = File(publicMoviesDir, "PTZ_RGB_$timestamp.mp4")
-            currentRecordFileRgb = fileRgb
-
-            val successRgb = mediaPlayerRgb?.record(fileRgb.absolutePath) ?: false
+            // LibVLC mediaPlayer.record(directoryPath) requiere la ruta del DIRECTORIO
+            val successRgb = mediaPlayerRgb?.record(publicMoviesDir.absolutePath) ?: false
 
             var successThermal = false
             if (findViewById<FrameLayout>(R.id.frameThermal).visibility == View.VISIBLE) {
-                val fileThermal = File(publicMoviesDir, "PTZ_Thermal_$timestamp.mp4")
-                currentRecordFileThermal = fileThermal
-                successThermal = mediaPlayerThermal?.record(fileThermal.absolutePath) ?: false
+                successThermal = mediaPlayerThermal?.record(publicMoviesDir.absolutePath) ?: false
             }
 
             if (successRgb || successThermal || mediaPlayerRgb != null) {
@@ -289,12 +312,14 @@ class MainActivity : AppCompatActivity() {
             btnRecord.text = "🔴 RECORD VIDEO"
             btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E2328"))
 
-            val filesToScan = mutableListOf<String>()
-            currentRecordFileRgb?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
-            currentRecordFileThermal?.let { if (it.exists()) filesToScan.add(it.absolutePath) }
-
-            if (filesToScan.isNotEmpty()) {
-                MediaScannerConnection.scanFile(this, filesToScan.toTypedArray(), arrayOf("video/mp4")) { _, _ -> }
+            @Suppress("DEPRECATION")
+            val publicMoviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ControlCameraPTZ")
+            if (publicMoviesDir.exists()) {
+                val files = publicMoviesDir.listFiles()
+                if (files != null && files.isNotEmpty()) {
+                    val paths = files.map { it.absolutePath }.toTypedArray()
+                    MediaScannerConnection.scanFile(this, paths, arrayOf("video/mp4", "video/ts")) { _, _ -> }
+                }
             }
 
             Toast.makeText(this, "💾 Video saved in Gallery under Movies / ControlCameraPTZ", Toast.LENGTH_LONG).show()
