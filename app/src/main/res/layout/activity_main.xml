@@ -10,7 +10,7 @@
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="0dp"
-        android:layout_height="36dp"
+        android:layout_height="38dp"
         android:background="#16191C"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -19,69 +19,86 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="CAMERA PTZ"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.05" />
+        <!-- GENIA WATERMARK LOGO TOP LEFT -->
+        <ImageView
+            android:id="@+id/ivLogoGenia"
+            android:layout_width="100dp"
+            android:layout_height="26dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="GENIA Logo"
+            android:scaleType="fitStart"
+            android:src="@drawable/ic_genia_logo_white" />
 
         <EditText
             android:id="@+id/etIpVideo"
-            android:layout_width="140dp"
+            android:layout_width="130dp"
             android:layout_height="28dp"
-            android:layout_marginStart="8dp"
             android:background="#1E2328"
             android:paddingHorizontal="6dp"
-            android:text="rtsp://192.168.1.108:554"
+            android:text="rtsp://admin:admin123@192.168.1.108:554"
             android:textColor="#00FF88"
-            android:textSize="10sp" />
+            android:textSize="9sp" />
 
         <View
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:layout_weight="1" />
 
+        <!-- VIEW MODE SELECTOR (RGB Full / Thermal Full / Dual) -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="2dp"
+            android:text="VIEW:"
+            android:textColor="#AAAAAA"
+            android:textSize="8sp"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spinnerViewMode"
+            android:layout_width="100dp"
+            android:layout_height="28dp"
+            android:layout_marginEnd="8dp"
+            android:background="#1E2328" />
+
         <!-- HIDE DATA SWITCH -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="2dp"
             android:text="HIDE DATA"
             android:textColor="#AAAAAA"
-            android:textSize="9sp"
+            android:textSize="8sp"
             android:textStyle="bold" />
 
         <com.google.android.material.switchmaterial.SwitchMaterial
             android:id="@+id/switchHideData"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:scaleX="0.85"
-            android:scaleY="0.85"
+            android:scaleX="0.8"
+            android:scaleY="0.8"
             android:theme="@style/Theme.AppCompat" />
 
         <View
-            android:layout_width="12dp"
+            android:layout_width="8dp"
             android:layout_height="0dp" />
 
         <!-- AI DETECTION SWITCH -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
+            android:layout_marginEnd="2dp"
             android:text="AI DETECTION"
             android:textColor="#AAAAAA"
-            android:textSize="9sp"
+            android:textSize="8sp"
             android:textStyle="bold" />
 
         <com.google.android.material.switchmaterial.SwitchMaterial
             android:id="@+id/switchAi"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:scaleX="0.85"
-            android:scaleY="0.85" />
+            android:scaleX="0.8"
+            android:scaleY="0.8" />
     </LinearLayout>
 
     <!-- DUAL VIDEO CONTAINER -->
@@ -95,17 +112,29 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/topBar">
 
-        <!-- CHANNEL 1: OPTICAL RGB 4K -->
+        <!-- CHANNEL 1: OPTICAL RGB 4K (FULLSCREEN BY DEFAULT) -->
         <FrameLayout
+            android:id="@+id/frameRgb"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:visibility="visible">
 
             <org.videolan.libvlc.util.VLCVideoLayout
                 android:id="@+id/videoRgb"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="#000000" />
+
+            <!-- GENIA WATERMARK OVERLAY TOP-LEFT -->
+            <ImageView
+                android:layout_width="90dp"
+                android:layout_height="24dp"
+                android:layout_gravity="top|start"
+                android:layout_margin="8dp"
+                android:background="#80000000"
+                android:padding="2dp"
+                android:src="@drawable/ic_genia_logo_white" />
 
             <!-- OVERLAYS CH 1 (CONTROLLED BY HIDE DATA) -->
             <LinearLayout
@@ -114,16 +143,6 @@
                 android:layout_height="match_parent"
                 android:orientation="vertical"
                 android:padding="6dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="#B316191C"
-                    android:padding="4dp"
-                    android:text="CH 1 // OPTICAL RGB 4K"
-                    android:textColor="#FFFFFF"
-                    android:textSize="9sp"
-                    android:textStyle="bold" />
 
                 <View
                     android:layout_width="0dp"
@@ -184,22 +203,29 @@
             </LinearLayout>
         </FrameLayout>
 
-        <View
-            android:layout_width="2dp"
-            android:layout_height="match_parent"
-            android:background="#007ACC" />
-
         <!-- CHANNEL 2: THERMAL -->
         <FrameLayout
+            android:id="@+id/frameThermal"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1">
+            android:layout_weight="1"
+            android:visibility="gone">
 
             <org.videolan.libvlc.util.VLCVideoLayout
                 android:id="@+id/videoThermal"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="#000000" />
+
+            <!-- GENIA WATERMARK OVERLAY TOP-LEFT -->
+            <ImageView
+                android:layout_width="90dp"
+                android:layout_height="24dp"
+                android:layout_gravity="top|start"
+                android:layout_margin="8dp"
+                android:background="#80000000"
+                android:padding="2dp"
+                android:src="@drawable/ic_genia_logo_white" />
 
             <!-- OVERLAYS CH 2 (CONTROLLED BY HIDE DATA) -->
             <LinearLayout
@@ -208,16 +234,6 @@
                 android:layout_height="match_parent"
                 android:orientation="vertical"
                 android:padding="6dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="#B316191C"
-                    android:padding="4dp"
-                    android:text="CH 2 // THERMAL"
-                    android:textColor="#FFFFFF"
-                    android:textSize="9sp"
-                    android:textStyle="bold" />
 
                 <View
                     android:layout_width="0dp"
@@ -246,7 +262,7 @@
                         android:layout_height="wrap_content"
                         android:background="#B316191C"
                         android:padding="4dp"
-                        android:text="• SYNC CH1"
+                        android:text="• THERMAL SYNC"
                         android:textColor="#00FF88"
                         android:textSize="8sp"
                         android:textStyle="bold" />
@@ -326,6 +342,19 @@
                 android:backgroundTint="#1E2328"
                 android:padding="0dp"
                 android:text="📷 TAKE A PHOTO"
+                android:textColor="#FFFFFF"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+
+            <!-- RECORD VIDEO BUTTON -->
+            <Button
+                android:id="@+id/btnRecordVideo"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:layout_marginTop="4dp"
+                android:backgroundTint="#1E2328"
+                android:padding="0dp"
+                android:text="🔴 RECORD VIDEO"
                 android:textColor="#FFFFFF"
                 android:textSize="9sp"
                 android:textStyle="bold" />

@@ -3,9 +3,13 @@ package com.robotx30.controlcameraptz
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Rect
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,13 +23,16 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -40,6 +47,7 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -53,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayerRgb: MediaPlayer? = null
     private var mediaPlayerThermal: MediaPlayer? = null
     private val ptzController = PTZController()
+    private var isRecording = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,9 +69,11 @@ class MainActivity : AppCompatActivity() {
         hideSystemUI()
 
         checkPermissions()
+        setupViewModes()
         setupPtzModes()
         setupSwitches()
         setupTouchPad()
+        setupRecordButton()
         setupIpField()
         initLibVlcStreams()
     }
@@ -112,6 +123,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupViewModes() {
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
+        val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
+        val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
+
+        val options = arrayOf("RGB (Full)", "Thermal (Full)", "Dual Split")
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
+        spinnerView.adapter = adapter
+
+        // Por defecto: RGB Fullscreen
+        spinnerView.setSelection(0)
+
+        spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                when (position) {
+                    0 -> { // RGB Fullscreen
+                        frameRgb.visibility = View.VISIBLE
+                        frameThermal.visibility = View.GONE
+                    }
+                    1 -> { // Thermal Fullscreen
+                        frameRgb.visibility = View.GONE
+                        frameThermal.visibility = View.VISIBLE
+                    }
+                    2 -> { // Dual Split
+                        frameRgb.visibility = View.VISIBLE
+                        frameThermal.visibility = View.VISIBLE
+                    }
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
     private fun setupPtzModes() {
         val spinner = findViewById<Spinner>(R.id.spinnerPtzMode)
         val modes = arrayOf("ABSOLUTE PTZ", "Preset", "Tour", "Auto Scan", "Pattern", "Aux", "Auto Pan")
@@ -124,7 +169,6 @@ class MainActivity : AppCompatActivity() {
         val overlayCh1 = findViewById<LinearLayout>(R.id.overlayCh1)
         val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
 
-        // Lógica del botón HIDE DATA para ocultar/mostrar superposiciones
         switchHideData.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 overlayCh1.visibility = View.GONE
@@ -181,6 +225,70 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnTakeFoto).setOnClickListener {
             takeDualPhoto()
+        }
+    }
+
+    private fun setupRecordButton() {
+        val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
+        btnRecord.setOnClickListener {
+            if (!isRecording) {
+                startRecording()
+            } else {
+                stopRecording()
+            }
+        }
+    }
+
+    private fun startRecording() {
+        try {
+            val moviesDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
+            val recordFolder = File(moviesDir, "ControlCameraPTZ")
+            if (!recordFolder.exists()) {
+                recordFolder.mkdirs()
+            }
+
+            // Iniciar grabación del stream
+            val successRgb = mediaPlayerRgb?.record(recordFolder.absolutePath) ?: false
+            val successThermal = mediaPlayerThermal?.record(recordFolder.absolutePath) ?: false
+
+            if (successRgb || successThermal) {
+                isRecording = true
+                val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
+                btnRecord.text = "⏹ STOP RECORDING"
+                btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
+                Toast.makeText(this, "🔴 Grabando video...", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "⚠️ No se pudo iniciar la grabación", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(this, "Error al grabar: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun stopRecording() {
+        try {
+            mediaPlayerRgb?.record(null)
+            mediaPlayerThermal?.record(null)
+            isRecording = false
+
+            val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
+            btnRecord.text = "🔴 RECORD VIDEO"
+            btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E2328"))
+
+            val moviesDir = getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: filesDir
+            val recordFolder = File(moviesDir, "ControlCameraPTZ")
+            if (recordFolder.exists()) {
+                val files = recordFolder.listFiles()
+                if (files != null && files.isNotEmpty()) {
+                    val paths = files.map { it.absolutePath }.toTypedArray()
+                    MediaScannerConnection.scanFile(this, paths, null, null)
+                }
+            }
+
+            Toast.makeText(this, "💾 Video guardado en Películas / ControlCameraPTZ", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -301,7 +409,7 @@ class MainActivity : AppCompatActivity() {
                 if (savedRgb && savedThermal) {
                     Toast.makeText(
                         this@MainActivity,
-                        "📷 Fotos guardadas (RGB y Térmica) en Galería",
+                        "📷 Fotos guardadas (RGB y Térmica) en Galería con logo GENIA",
                         Toast.LENGTH_LONG
                     ).show()
                 } else if (savedRgb || savedThermal) {
@@ -321,12 +429,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun addGeniaWatermark(srcBitmap: Bitmap): Bitmap {
+        return try {
+            val mutableBitmap = srcBitmap.copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(mutableBitmap)
+            val logoDrawable = ContextCompat.getDrawable(this, R.drawable.ic_genia_logo_white)
+            if (logoDrawable != null) {
+                val watermarkWidth = (srcBitmap.width * 0.22).toInt()
+                val watermarkHeight = (watermarkWidth * 0.25).toInt()
+                val margin = (srcBitmap.width * 0.02).toInt()
+                logoDrawable.setBounds(margin, margin, margin + watermarkWidth, margin + watermarkHeight)
+                logoDrawable.draw(canvas)
+            }
+            mutableBitmap
+        } catch (e: Exception) {
+            srcBitmap
+        }
+    }
+
     private fun saveToGallery(
         bytes: ByteArray?,
         bitmap: Bitmap?,
         filename: String
     ): Boolean {
         if (bytes == null && bitmap == null) return false
+
+        // Procesar bitmap con marca de agua GENIA
+        val finalBitmap = if (bitmap != null) {
+            addGeniaWatermark(bitmap)
+        } else if (bytes != null) {
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (decoded != null) addGeniaWatermark(decoded) else null
+        } else null
+
+        val finalBytes = if (finalBitmap != null) {
+            val stream = ByteArrayOutputStream()
+            finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)
+            stream.toByteArray()
+        } else {
+            bytes
+        }
 
         // 1. Intentar guardar en MediaStore (Galería pública)
         try {
@@ -343,10 +485,8 @@ class MainActivity : AppCompatActivity() {
             val imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
             if (imageUri != null) {
                 resolver.openOutputStream(imageUri)?.use { outputStream ->
-                    if (bytes != null) {
-                        outputStream.write(bytes)
-                    } else if (bitmap != null) {
-                        bitmap.compress(Bitmap.CompressFormat.JPEG, 95, outputStream)
+                    if (finalBytes != null) {
+                        outputStream.write(finalBytes)
                     }
                 }
 
@@ -366,10 +506,8 @@ class MainActivity : AppCompatActivity() {
             val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
             val file = File(dir, filename)
             FileOutputStream(file).use { out ->
-                if (bytes != null) {
-                    out.write(bytes)
-                } else if (bitmap != null) {
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                if (finalBytes != null) {
+                    out.write(finalBytes)
                 }
             }
             true

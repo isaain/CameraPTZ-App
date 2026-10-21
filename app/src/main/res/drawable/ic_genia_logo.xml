@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="40dp"
+    android:viewportWidth="500"
+    android:viewportHeight="140">
+
+    <!-- GENIA Atom Logo Symbol -->
+    <!-- Nucleus -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M80,70 m-28,0 a28,28 0 1,0 56,0 a28,28 0 1,0 -56,0" />
+
+    <!-- Oval Orbit 1 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#999999"
+        android:strokeWidth="8"
+        android:pathData="M80,70 m-60,-30 a65,32 -30 1,0 120,60 a65,32 -30 1,0 -120,-60" />
+
+    <!-- Oval Orbit 2 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#999999"
+        android:strokeWidth="8"
+        android:pathData="M80,70 m-60,30 a65,32 30 1,0 120,-60 a65,32 30 1,0 -120,60" />
+
+    <!-- Electrons -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M15,15 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M145,25 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M45,125 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+    <path
+        android:fillColor="#000000"
+        android:pathData="M140,128 m-10,0 a10,10 0 1,0 20,0 a10,10 0 1,0 -20,0" />
+
+    <!-- GENIA Text -->
+    <!-- G -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M180,35 h45 v12 h-31 v36 h31 v-18 h-18 v-12 h30 v42 h-45 Z" />
+    <!-- E -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M235,35 h40 v12 h-26 v14 h22 v12 h-22 v15 h26 v12 h-40 Z" />
+    <!-- N -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M285,35 h14 l22,40 v-40 h13 v65 h-14 l-22,-40 v40 h-13 Z" />
+
+    <!-- I in Grey -->
+    <path
+        android:fillColor="#888888"
+        android:pathData="M345,35 h14 v65 h-14 Z" />
+    <!-- A in Grey -->
+    <path
+        android:fillColor="#888888"
+        android:pathData="M368,35 h16 l22,65 h-15 l-4,-14 h-22 l-4,14 h-14 Z M375,74 h14 l-7,-25 Z" />
+
+    <!-- Subtitle: SOLUCIONES INTELIGENTES -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M180,112 h210 v10 h-210 Z" />
+</vector>
