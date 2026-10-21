@@ -433,7 +433,7 @@ class MainActivity : AppCompatActivity() {
         return try {
             val mutableBitmap = srcBitmap.copy(Bitmap.Config.ARGB_8888, true)
             val canvas = Canvas(mutableBitmap)
-            val logoDrawable = ContextCompat.getDrawable(this, R.drawable.ic_genia_logo_white)
+            val logoDrawable = ContextCompat.getDrawable(this, R.drawable.genia_logo)
             if (logoDrawable != null) {
                 val watermarkWidth = (srcBitmap.width * 0.22).toInt()
                 val watermarkHeight = (watermarkWidth * 0.25).toInt()

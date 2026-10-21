@@ -27,7 +27,7 @@
             android:layout_marginEnd="6dp"
             android:contentDescription="GENIA Logo"
             android:scaleType="fitStart"
-            android:src="@drawable/ic_genia_logo_white" />
+            android:src="@drawable/genia_logo" />
 
         <EditText
             android:id="@+id/etIpVideo"
@@ -134,7 +134,7 @@
                 android:layout_margin="8dp"
                 android:background="#80000000"
                 android:padding="2dp"
-                android:src="@drawable/ic_genia_logo_white" />
+                android:src="@drawable/genia_logo" />
 
             <!-- OVERLAYS CH 1 (CONTROLLED BY HIDE DATA) -->
             <LinearLayout
@@ -225,7 +225,7 @@
                 android:layout_margin="8dp"
                 android:background="#80000000"
                 android:padding="2dp"
-                android:src="@drawable/ic_genia_logo_white" />
+                android:src="@drawable/genia_logo" />
 
             <!-- OVERLAYS CH 2 (CONTROLLED BY HIDE DATA) -->
             <LinearLayout
