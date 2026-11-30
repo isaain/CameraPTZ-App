@@ -98,24 +98,6 @@
         <View
             android:layout_width="6dp"
             android:layout_height="0dp" />
-
-        <!-- AI DETECTION SWITCH -->
-        <TextView
-            android:id="@+id/tvAiLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="2dp"
-            android:text="AI DETECTION"
-            android:textColor="#AAAAAA"
-            android:textSize="8sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/switchAi"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:scaleX="0.8"
-            android:scaleY="0.8" />
     </LinearLayout>
 
     <!-- DUAL VIDEO CONTAINER -->
@@ -241,6 +223,15 @@
                     android:layout_height="match_parent"
                     android:background="#000000" />
 
+                <!-- TRANSPARENT TOUCH INTERCEPTOR FOR THERMAL SPOT TEMP READING -->
+                <View
+                    android:id="@+id/thermalTouchOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@android:color/transparent"
+                    android:clickable="true"
+                    android:focusable="true" />
+
                 <!-- OVERLAYS CH 2 (CONTROLLED BY HIDE DATA) -->
                 <LinearLayout
                     android:id="@+id/overlayCh2"
@@ -284,6 +275,7 @@
                         <View android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"/>
 
                         <TextView
+                            android:id="@+id/tvThermalSync"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:background="#B316191C"
@@ -310,6 +302,23 @@
             android:text="SHOW PANEL ◀"
             android:textColor="#00FF88"
             android:textSize="8sp"
+            android:visibility="gone" />
+
+        <!-- FLOATING THERMAL READING PILL -->
+        <TextView
+            android:id="@+id/tvThermalReading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="20dp"
+            android:background="@drawable/bg_thermal_pill"
+            android:drawableStart="@android:drawable/stat_sys_warning"
+            android:drawablePadding="8dp"
+            android:paddingHorizontal="18dp"
+            android:paddingVertical="10dp"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 

@@ -2,6 +2,7 @@ package com.robotx30.controlcameraptz
 
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
@@ -9,6 +10,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -19,6 +24,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
@@ -41,6 +47,8 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -56,6 +64,147 @@ import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
 
+class WatermarkedVideoRecorder(
+    private val context: Context,
+    private val viewContainer: View,
+    private val outputFile: File
+) {
+    private var mediaCodec: MediaCodec? = null
+    private var mediaMuxer: MediaMuxer? = null
+    private var inputSurface: Surface? = null
+    private var recordingJob: Job? = null
+    private var isRecording = false
+    private var trackIndex = -1
+    private var muxerStarted = false
+
+    fun start() {
+        try {
+            val width = if (viewContainer.width > 0) viewContainer.width else 1280
+            val height = if (viewContainer.height > 0) viewContainer.height else 720
+            val encWidth = (width / 2) * 2
+            val encHeight = (height / 2) * 2
+
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, encWidth, encHeight).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 3000000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, 20)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+
+            mediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                inputSurface = createInputSurface()
+                start()
+            }
+
+            mediaMuxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            isRecording = true
+
+            recordingJob = CoroutineScope(Dispatchers.IO).launch {
+                val bufferInfo = MediaCodec.BufferInfo()
+                val frameIntervalMs = 50L
+
+                while (isRecording) {
+                    val startTime = System.currentTimeMillis()
+                    try {
+                        val canvas = inputSurface?.lockCanvas(null)
+                        if (canvas != null) {
+                            withContext(Dispatchers.Main) {
+                                viewContainer.draw(canvas)
+                            }
+                            inputSurface?.unlockCanvasAndPost(canvas)
+                        }
+                        drainEncoder(bufferInfo, false)
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
+
+                    val elapsed = System.currentTimeMillis() - startTime
+                    if (elapsed < frameIntervalMs) {
+                        delay(frameIntervalMs - elapsed)
+                    }
+                }
+
+                drainEncoder(bufferInfo, true)
+                release()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            isRecording = false
+        }
+    }
+
+    private fun drainEncoder(bufferInfo: MediaCodec.BufferInfo, endOfStream: Boolean) {
+        val codec = mediaCodec ?: return
+        val muxer = mediaMuxer ?: return
+
+        if (endOfStream) {
+            try {
+                codec.signalEndOfInputStream()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        while (true) {
+            val outputBufferId = codec.dequeueOutputBuffer(bufferInfo, 10000)
+            if (outputBufferId == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream) break
+            } else if (outputBufferId == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (muxerStarted) break
+                val newFormat = codec.outputFormat
+                trackIndex = muxer.addTrack(newFormat)
+                muxer.start()
+                muxerStarted = true
+            } else if (outputBufferId < 0) {
+                // ignore
+            } else {
+                val encodedData = codec.getOutputBuffer(outputBufferId) ?: continue
+                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                    bufferInfo.size = 0
+                }
+                if (bufferInfo.size != 0) {
+                    if (muxerStarted) {
+                        encodedData.position(bufferInfo.offset)
+                        encodedData.limit(bufferInfo.offset + bufferInfo.size)
+                        muxer.writeSampleData(trackIndex, encodedData, bufferInfo)
+                    }
+                }
+                codec.releaseOutputBuffer(outputBufferId, false)
+                if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    break
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        isRecording = false
+        try {
+            recordingJob?.cancel()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun release() {
+        try {
+            mediaCodec?.stop()
+            mediaCodec?.release()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        try {
+            if (muxerStarted) {
+                mediaMuxer?.stop()
+            }
+            mediaMuxer?.release()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var libVLC: LibVLC
@@ -63,6 +212,9 @@ class MainActivity : AppCompatActivity() {
     private var mediaPlayerThermal: MediaPlayer? = null
     private val ptzController = PTZController()
     private var isRecording = false
+    private var hideReadingRunnable: Runnable? = null
+    private var ptzJob: Job? = null
+    private var videoRecorder: WatermarkedVideoRecorder? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +228,7 @@ class MainActivity : AppCompatActivity() {
         setupRecordButton()
         setupPanelToggle()
         setupIpField()
+        setupThermalTapListener()
         initLibVlcStreams()
     }
 
@@ -133,32 +286,170 @@ class MainActivity : AppCompatActivity() {
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
-        // Default: RGB Fullscreen
         spinnerView.setSelection(0)
 
         spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                android.util.Log.d("SPINNER", "Selected pos=$position")
+                val paramsRgb = frameRgb.layoutParams as LinearLayout.LayoutParams
+                val paramsThermal = frameThermal.layoutParams as LinearLayout.LayoutParams
+
                 when (position) {
                     0 -> { // RGB Fullscreen
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.GONE
+                        paramsRgb.width = 0
+                        paramsRgb.weight = 1f
+                        paramsThermal.width = 0
+                        paramsThermal.weight = 0f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        mediaPlayerThermal?.pause()
+                        frameRgb.post {
+                            if (mediaPlayerRgb?.isPlaying == false) {
+                                mediaPlayerRgb?.play()
+                            }
+                            frameRgb.requestLayout()
+                        }
                     }
                     1 -> { // Thermal Fullscreen
                         frameRgb.visibility = View.GONE
                         frameThermal.visibility = View.VISIBLE
+                        paramsRgb.width = 0
+                        paramsRgb.weight = 0f
+                        paramsThermal.width = 0
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        mediaPlayerRgb?.pause()
+                        frameThermal.post {
+                            if (mediaPlayerThermal?.isPlaying == false) {
+                                mediaPlayerThermal?.play()
+                            }
+                            frameThermal.requestLayout()
+                        }
                     }
                     2 -> { // Dual Split
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.VISIBLE
+                        paramsRgb.width = 0
+                        paramsRgb.weight = 1f
+                        paramsThermal.width = 0
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        frameRgb.post {
+                            if (mediaPlayerRgb?.isPlaying == false) mediaPlayerRgb?.play()
+                        }
+                        frameThermal.post {
+                            if (mediaPlayerThermal?.isPlaying == false) mediaPlayerThermal?.play()
+                        }
                     }
                 }
+                findViewById<View>(R.id.videoContainer)?.requestLayout()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
     }
 
+    private fun isThermalModeActive(): Boolean {
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
+        return spinnerView?.selectedItemPosition == 1 || spinnerView?.selectedItemPosition == 2
+    }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupThermalTapListener() {
+        val touchOverlay = findViewById<View>(R.id.thermalTouchOverlay) ?: return
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading) ?: return
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+
+        touchOverlay.setOnTouchListener { v, event ->
+            if (!isThermalModeActive()) {
+                return@setOnTouchListener false
+            }
+
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    if (switchHideData?.isChecked == true) {
+                        tvReading.visibility = View.GONE
+                        return@setOnTouchListener true
+                    }
+
+                    val viewWidth = v.width.coerceAtLeast(1)
+                    val viewHeight = v.height.coerceAtLeast(1)
+
+                    val sensorAspect = 640f / 512f
+                    val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+
+                    var normX = 0f
+                    var normY = 0f
+
+                    if (viewAspect > sensorAspect) {
+                        val actualWidth = viewHeight * sensorAspect
+                        val offsetX = (viewWidth - actualWidth) / 2f
+                        val relX = event.x - offsetX
+                        normX = (relX / actualWidth).coerceIn(0f, 1f)
+                        normY = (event.y / viewHeight).coerceIn(0f, 1f)
+                    } else if (viewAspect < sensorAspect) {
+                        val actualHeight = viewWidth / sensorAspect
+                        val offsetY = (viewHeight - actualHeight) / 2f
+                        normX = (event.x / viewWidth).coerceIn(0f, 1f)
+                        normY = ((event.y - offsetY) / actualHeight).coerceIn(0f, 1f)
+                    } else {
+                        normX = (event.x / viewWidth).coerceIn(0f, 1f)
+                        normY = (event.y / viewHeight).coerceIn(0f, 1f)
+                    }
+
+                    val sensorX = (normX * 640).toInt().coerceIn(0, 639)
+                    val sensorY = (normY * 512).toInt().coerceIn(0, 511)
+
+                    onThermalPointTapped(sensorX, sensorY, tvReading)
+                    v.performClick()
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView) {
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+        if (switchHideData?.isChecked == true) {
+            tvReading.visibility = View.GONE
+            return
+        }
+
+        updatePtzCredentialsFromUi()
+
+        lifecycleScope.launch(Dispatchers.Main) {
+            val result = ptzController.getSpotTemperature(sensorX, sensorY)
+
+            if (switchHideData?.isChecked == true) {
+                tvReading.visibility = View.GONE
+                return@launch
+            }
+
+            if (result.temperature != null) {
+                val tempC = result.temperature
+                val formattedTemp = String.format(Locale.getDefault(), "%.1f", tempC)
+                tvReading.text = "${formattedTemp}°C"
+                tvReading.visibility = View.VISIBLE
+            } else {
+                tvReading.text = "Temperatura: No disponible"
+                tvReading.visibility = View.VISIBLE
+            }
+
+            hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+            hideReadingRunnable = Runnable {
+                tvReading.visibility = View.GONE
+            }.also {
+                tvReading.postDelayed(it, 4000L)
+            }
+        }
+    }
 
     private fun setupPanelToggle() {
         val controlPanel = findViewById<View>(R.id.controlPanel)
@@ -169,7 +460,7 @@ class MainActivity : AppCompatActivity() {
             controlPanel?.visibility = View.GONE
             btnShowPanelFloating?.visibility = View.VISIBLE
             btnTogglePanel?.text = "SHOW PANEL ◀"
-            Toast.makeText(this, "Control Panel Hidden (100% Fullscreen Video)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Fullscreen Video", Toast.LENGTH_SHORT).show()
         }
 
         fun showPanel() {
@@ -195,21 +486,17 @@ class MainActivity : AppCompatActivity() {
         val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
         val overlayCh1 = findViewById<LinearLayout>(R.id.overlayCh1)
         val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading)
 
         switchHideData.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 overlayCh1.visibility = View.GONE
                 overlayCh2.visibility = View.GONE
+                tvReading?.visibility = View.GONE
             } else {
                 overlayCh1.visibility = View.VISIBLE
                 overlayCh2.visibility = View.VISIBLE
             }
-        }
-
-        val switchAi = findViewById<SwitchMaterial>(R.id.switchAi)
-        switchAi.setOnCheckedChangeListener { _, isChecked ->
-            val msg = if (isChecked) "AI Detection Enabled" else "AI Detection Disabled"
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -231,7 +518,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTouchPad() {
-        // Continuous touch movement (Press & Hold to move, Release to stop)
         setupPtzButton(R.id.btnUp, "Up")
         setupPtzButton(R.id.btnDown, "Down")
         setupPtzButton(R.id.btnLeft, "Left")
@@ -247,7 +533,10 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             updatePtzCredentialsFromUi()
-            CoroutineScope(Dispatchers.Main).launch { ptzController.stopMove("Up") }
+            ptzJob?.cancel()
+            ptzJob = lifecycleScope.launch(Dispatchers.IO) {
+                ptzController.stopMove("Up")
+            }
         }
 
         findViewById<Button>(R.id.btnTakeFoto).setOnClickListener {
@@ -274,22 +563,18 @@ class MainActivity : AppCompatActivity() {
                 publicMoviesDir.mkdirs()
             }
 
-            val successRgb = mediaPlayerRgb?.record(publicMoviesDir.absolutePath) ?: false
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val mp4File = File(publicMoviesDir, "PTZ_Record_$timestamp.mp4")
 
-            var successThermal = false
-            if (findViewById<FrameLayout>(R.id.frameThermal).visibility == View.VISIBLE) {
-                successThermal = mediaPlayerThermal?.record(publicMoviesDir.absolutePath) ?: false
-            }
+            val videoContainer = findViewById<View>(R.id.videoContainer)
+            videoRecorder = WatermarkedVideoRecorder(this, videoContainer, mp4File)
+            videoRecorder?.start()
 
-            if (successRgb || successThermal || mediaPlayerRgb != null) {
-                isRecording = true
-                val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
-                btnRecord.text = "⏹ STOP RECORDING"
-                btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
-                Toast.makeText(this, "🔴 Recording video", Toast.LENGTH_LONG).show()
-            } else {
-                Toast.makeText(this, "⚠️ Connect camera to start recording", Toast.LENGTH_SHORT).show()
-            }
+            isRecording = true
+            val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
+            btnRecord.text = "⏹ STOP RECORDING"
+            btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
+            Toast.makeText(this, "🔴 Recording watermarked video to Movies/ControlCameraPTZ", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "Recording error: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -298,8 +583,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopRecording() {
         try {
-            mediaPlayerRgb?.record(null)
-            mediaPlayerThermal?.record(null)
+            videoRecorder?.stop()
+            videoRecorder = null
             isRecording = false
 
             val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
@@ -311,14 +596,21 @@ class MainActivity : AppCompatActivity() {
             if (publicMoviesDir.exists()) {
                 val files = publicMoviesDir.listFiles()
                 if (files != null && files.isNotEmpty()) {
-                    val paths = files.map { it.absolutePath }.toTypedArray()
-                    MediaScannerConnection.scanFile(this, paths, arrayOf("video/mp4", "video/ts")) { _, _ -> }
+                    val latestFile = files.maxByOrNull { it.lastModified() }
+                    if (latestFile != null) {
+                        MediaScannerConnection.scanFile(this, arrayOf(latestFile.absolutePath), arrayOf("video/mp4")) { path, _ ->
+                            runOnUiThread {
+                                Toast.makeText(this, "💾 Video saved successfully: $path", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                } else {
+                    Toast.makeText(this, "💾 Recording stopped", Toast.LENGTH_SHORT).show()
                 }
             }
-
-            Toast.makeText(this, "💾 Video saved", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
+            Toast.makeText(this, "Stop recording error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -329,16 +621,20 @@ class MainActivity : AppCompatActivity() {
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     updatePtzCredentialsFromUi()
-                    lifecycleScope.launch {
-                        val result = ptzController.startMove(code)
+                    ptzJob?.cancel()
+                    ptzJob = lifecycleScope.launch(Dispatchers.IO) {
+                        val result = ptzController.startMove(code, 8)
                         if (result != "OK") {
-                            Toast.makeText(this@MainActivity, "PTZ: $result", Toast.LENGTH_SHORT).show()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@MainActivity, "PTZ: $result", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    lifecycleScope.launch {
+                    ptzJob?.cancel()
+                    ptzJob = lifecycleScope.launch(Dispatchers.IO) {
                         ptzController.stopMove(code)
                     }
                     true
@@ -392,18 +688,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reloadStreams() {
-        val url1 = getStreamUrl(1)
-        val url2 = getStreamUrl(2)
+        val urlThermal = getStreamUrl(1) // Channel 1 = Thermal
+        val urlOptical = getStreamUrl(2) // Channel 2 = Optical / RGB
 
-        mediaPlayerRgb?.media = Media(libVLC, Uri.parse(url1)).apply {
-            setHWDecoderEnabled(true, false)
-        }
-        mediaPlayerRgb?.play()
-
-        mediaPlayerThermal?.media = Media(libVLC, Uri.parse(url2)).apply {
+        mediaPlayerThermal?.media = Media(libVLC, Uri.parse(urlThermal)).apply {
             setHWDecoderEnabled(true, false)
         }
         mediaPlayerThermal?.play()
+
+        mediaPlayerRgb?.media = Media(libVLC, Uri.parse(urlOptical)).apply {
+            setHWDecoderEnabled(true, false)
+        }
+        mediaPlayerRgb?.play()
 
         Toast.makeText(this, "Reconnecting RTSP streams...", Toast.LENGTH_SHORT).show()
     }
@@ -413,17 +709,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
 
-            val bytesRgb = ptzController.takeSnapshot(1)
-            var bitmapRgb: Bitmap? = null
-            if (bytesRgb == null) {
-                withContext(Dispatchers.Main) {
-                    val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
-                    bitmapRgb = captureViewBitmap(layoutRgb)
-                }
-            }
-            val savedRgb = saveToGallery(bytesRgb, bitmapRgb, "PTZ_RGB_$timestamp.jpg")
-
-            val bytesThermal = ptzController.takeSnapshot(2)
+            val bytesThermal = ptzController.takeSnapshot(1)
             var bitmapThermal: Bitmap? = null
             if (bytesThermal == null) {
                 withContext(Dispatchers.Main) {
@@ -432,6 +718,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             val savedThermal = saveToGallery(bytesThermal, bitmapThermal, "PTZ_Thermal_$timestamp.jpg")
+
+            val bytesRgb = ptzController.takeSnapshot(2)
+            var bitmapRgb: Bitmap? = null
+            if (bytesRgb == null) {
+                withContext(Dispatchers.Main) {
+                    val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
+                    bitmapRgb = captureViewBitmap(layoutRgb)
+                }
+            }
+            val savedRgb = saveToGallery(bytesRgb, bitmapRgb, "PTZ_RGB_$timestamp.jpg")
 
             withContext(Dispatchers.Main) {
                 if (savedRgb && savedThermal) {
@@ -540,13 +836,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun captureViewBitmap(view: View): Bitmap? = suspendCancellableCoroutine { continuation ->
-        if (view.width <= 0 || view.height <= 0) {
+        if (view.width <= 0 || view.height <= 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             continuation.resume(getFallbackBitmap(view))
             return@suspendCancellableCoroutine
         }
 
         val surfaceView = findSurfaceView(view)
-        if (surfaceView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        if (surfaceView != null) {
             val bitmap = Bitmap.createBitmap(surfaceView.width, surfaceView.height, Bitmap.Config.ARGB_8888)
             PixelCopy.request(
                 surfaceView,
@@ -560,7 +856,7 @@ class MainActivity : AppCompatActivity() {
                 },
                 Handler(Looper.getMainLooper())
             )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        } else {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             val location = IntArray(2)
             view.getLocationInWindow(location)
@@ -578,8 +874,6 @@ class MainActivity : AppCompatActivity() {
                 },
                 Handler(Looper.getMainLooper())
             )
-        } else {
-            continuation.resume(getFallbackBitmap(view))
         }
     }
 
@@ -608,27 +902,47 @@ class MainActivity : AppCompatActivity() {
         val options = ArrayList<String>().apply {
             add("--network-caching=150")
             add("--rtsp-tcp")
+            try {
+                val logoFile = File(cacheDir, "genia_logo.png")
+                if (!logoFile.exists() || logoFile.length() == 0L) {
+                    val bitmap = BitmapFactory.decodeResource(resources, R.drawable.genia_logo)
+                    if (bitmap != null) {
+                        FileOutputStream(logoFile).use { out ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                    }
+                }
+                if (logoFile.exists() && logoFile.length() > 0L) {
+                    add("--video-filter=logo")
+                    add("--logo-file=${logoFile.absolutePath}")
+                    add("--logo-x=20")
+                    add("--logo-y=20")
+                    add("--logo-opacity=255")
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
 
         libVLC = LibVLC(this, options)
 
-        val url1 = getStreamUrl(1)
-        val url2 = getStreamUrl(2)
-
-        val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
-        mediaPlayerRgb = MediaPlayer(libVLC).apply {
-            attachViews(layoutRgb, null, false, false)
-            media = Media(libVLC, Uri.parse(url1)).apply {
-                setHWDecoderEnabled(true, false)
-            }
-            play()
-        }
+        val urlThermal = getStreamUrl(1) // Channel 1 = Thermal
+        val urlOptical = getStreamUrl(2) // Channel 2 = Optical / RGB
 
         val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
         mediaPlayerThermal = MediaPlayer(libVLC).apply {
             attachViews(layoutThermal, null, false, false)
-            media = Media(libVLC, Uri.parse(url2)).apply {
-                setHWDecoderEnabled(true, false)
+            media = Media(libVLC, Uri.parse(urlThermal)).apply {
+                setHWDecoderEnabled(false, false)
+            }
+            play()
+        }
+
+        val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
+        mediaPlayerRgb = MediaPlayer(libVLC).apply {
+            attachViews(layoutRgb, null, false, false)
+            media = Media(libVLC, Uri.parse(urlOptical)).apply {
+                setHWDecoderEnabled(false, false)
             }
             play()
         }

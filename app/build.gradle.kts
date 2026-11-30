@@ -51,4 +51,8 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
+    //Para la retransmicion de flujos de datos
+    implementation("com.github.pedroSG94.RootEncoder:encoder:2.4.4")
+    implementation("com.github.pedroSG94.RootEncoder:rtsp:2.4.4")
+    implementation("com.github.pedroSG94.RootEncoder:library:2.4.4")
 }
