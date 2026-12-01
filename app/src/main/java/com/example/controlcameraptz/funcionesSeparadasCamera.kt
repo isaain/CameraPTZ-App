@@ -118,6 +118,36 @@ fun mapViewTapToSensorPoint(
 }
 
 /**
+ * Valida si un valor de temperatura puntual devuelto por la cámara es numéricamente válido,
+ * finito y coherente dentro del rango de medición físico admisible (`-40.0°C .. 550.0°C`).
+ *
+ * Si la cámara expone límites térmicos de escena ([minTemp], [maxTemp]), valida que el valor
+ * no presente desviaciones ilógicas respecto a los bordes observados.
+ *
+ * @param temp Valor numérico de temperatura a validar.
+ * @param minTemp Límite mínimo opcional de temperatura reportado por la escena.
+ * @param maxTemp Límite máximo opcional de temperatura reportado por la escena.
+ * @param minPhysical Límite físico inferior admisible en °C (por defecto `-40.0`).
+ * @param maxPhysical Límite físico superior admisible en °C (por defecto `550.0`).
+ * @return `true` si el valor es numéricamente válido y coherente; `false` en caso contrario.
+ */
+fun isValidThermalTemperature(
+    temp: Double?,
+    minTemp: Double? = null,
+    maxTemp: Double? = null,
+    minPhysical: Double = -40.0,
+    maxPhysical: Double = 550.0
+): Boolean {
+    if (temp == null || !temp.isFinite()) return false
+    if (temp !in minPhysical..maxPhysical) return false
+    if (minTemp != null && maxTemp != null && minTemp <= maxTemp) {
+        val margin = 10.0
+        if (temp !in (minTemp - margin)..(maxTemp + margin)) return false
+    }
+    return true
+}
+
+/**
  * Datos de conexión extraídos de una cadena de cámara.
  *
  * @property rawInput Cadena original normalizada.
