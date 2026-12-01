@@ -297,57 +297,6 @@ fun saveJpegToGallery(
 }
 
 /**
- * Inicia o detiene la grabación de video del contenedor indicado y notifica el resultado.
- *
- * @param context Contexto para acceder al almacenamiento y escanear el video generado.
- * @param currentRecorder Instancia activa de [WatermarkedVideoRecorder], o `null` si no está grabando.
- * @param videoContainer Vista cuyo contenido se capturará en el video.
- * @param subFolder Subcarpeta dentro de `Environment.DIRECTORY_MOVIES`.
- * @param filePrefix Prefijo del archivo MP4 generado.
- * @param onRecordingStarted Callback ejecutado con la nueva instancia al iniciar la grabación.
- * @param onRecordingStopped Callback ejecutado con la ruta del archivo guardado (o `null`) al detener.
- */
-@Suppress("DEPRECATION")
-fun toggleContainerRecording(
-    context: Context,
-    currentRecorder: WatermarkedVideoRecorder?,
-    videoContainer: View,
-    subFolder: String = "ControlCameraPTZ",
-    filePrefix: String = "PTZ_Record",
-    onRecordingStarted: (WatermarkedVideoRecorder) -> Unit,
-    onRecordingStopped: (savedPath: String?) -> Unit
-) {
-    if (currentRecorder == null) {
-        val moviesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-        val outputDir = File(moviesRoot, subFolder).apply {
-            if (!exists()) mkdirs()
-        }
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        val outputFile = File(outputDir, "${filePrefix}_$timestamp.mp4")
-
-        val recorder = WatermarkedVideoRecorder(context, videoContainer, outputFile).apply {
-            start()
-        }
-        onRecordingStarted(recorder)
-    } else {
-        currentRecorder.stop()
-        val moviesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-        val outputDir = File(moviesRoot, subFolder)
-        val latestFile = outputDir.listFiles()?.maxByOrNull { it.lastModified() }
-
-        if (latestFile != null) {
-            MediaScannerConnection.scanFile(
-                context,
-                arrayOf(latestFile.absolutePath),
-                arrayOf("video/mp4"),
-                null
-            )
-        }
-        onRecordingStopped(latestFile?.absolutePath)
-    }
-}
-
-/**
  * Busca recursivamente una vista de tipo [SurfaceView] dentro de una jerarquía de vistas.
  *
  * @param view Vista raíz o contenedor a inspeccionar.

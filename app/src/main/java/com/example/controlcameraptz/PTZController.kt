@@ -252,15 +252,9 @@ class PTZController(
     /**
      * Consulta la temperatura puntual en las coordenadas del sensor térmico ([sensorX], [sensorY]).
      *
-     * ### Validación de Escala Radiométrica y Linealidad:
-     * * Las paletas térmicas visuales (White-Hot, Black-Hot, Ironbow) aplican ecualización no lineal de histograma (HEQ/AGC).
-     *   Por ello, esta función consulta directamente las APIs radiométricas CGI de la cámara para obtener lecturas térmicas reales
-     *   en grados Celsius, evitando estimaciones basadas en brillo/intensidad de píxeles visuales.
-     *
-     * ### Validación de Rango Coherente:
-     * * Mapea y delimita las coordenadas al rango nativo del sensor `640x512` (`sensorX in 0..639`, `sensorY in 0..511`).
-     * * Descarta valores finitos no válidos (`NaN`, `Infinity`).
-     * * Comprueba que la temperatura se encuentre dentro del rango físico admisible de la cámara (`-40.0°C .. 550.0°C`).
+     * ### Diagnóstico de Endpoints y Logs:
+     * * Registra de forma detallada en Logcat (`ThermalReading`) la URL probada, el código HTTP de respuesta
+     *   y el cuerpo de respuesta crudo para identificar la estructura exacta soportada por la cámara.
      *
      * @param sensorX Coordenada horizontal en el sensor (`0..639`).
      * @param sensorY Coordenada vertical en el sensor (`0..511`).
@@ -288,7 +282,9 @@ class PTZController(
                     client.newCall(request).execute().use { response ->
                         val code = response.code
                         val bodyStr = response.body?.string() ?: ""
-                        val truncatedBody = if (bodyStr.length > 300) bodyStr.substring(0, 300) else bodyStr
+                        val truncatedBody = if (bodyStr.length > 500) bodyStr.substring(0, 500) else bodyStr
+
+                        Log.d("ThermalReading", "DIAGNOSTIC -> URL: $url | HTTP Code: $code | Raw Response: $truncatedBody")
 
                         if (response.isSuccessful && bodyStr.isNotBlank()) {
                             val tempMatch = Regex("(?:temp(?:erature)?|spotTemp|value|Celsius|t)=([+-]?[0-9.]+)").find(bodyStr)
@@ -302,20 +298,17 @@ class PTZController(
 
                             val isValid = isValidThermalTemperature(rawTemp, min, max)
 
-                            Log.d(
-                                "ThermalReading",
-                                "Endpoint: $url | Code: $code | RawBody: $truncatedBody | RawTemp: $rawTemp | Min: $min | Max: $max | Valid: $isValid"
-                            )
+                            Log.d("ThermalReading", "PARSE RESULT -> Temp: $rawTemp | Min: $min | Max: $max | Valid: $isValid")
 
                             if (isValid && rawTemp != null) {
                                 return@withContext ThermalReadingResult(rawTemp, min, max, null)
                             }
                         } else {
-                            Log.w("ThermalReading", "Endpoint falló: $url | Code: $code | Body: $truncatedBody")
+                            Log.w("ThermalReading", "HTTP Error/Empty -> URL: $url | Code: $code")
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("ThermalReading", "Excepción al consultar $url: ${e.message}")
+                    Log.e("ThermalReading", "Exception calling URL: $url | Error: ${e.message}")
                 }
             }
 
@@ -341,10 +334,6 @@ class PTZController(
      * @param presetIndex Índice de preset almacenado en la cámara (`1..255`). Si no es `null`, invalida [pan], [tilt] y [zoom].
      * @param timeoutMs Tiempo máximo de espera en milisegundos para la respuesta HTTP (por defecto `2000L`).
      * @return `"OK"` si la solicitud fue aceptada exitosamente por la cámara, o un mensaje de error descriptivo.
-     *
-     * @note **Ajustes de Protocolo Karelics / Dahua:**
-     * Si el protocolo CGI de Karelics requiere parámetros específicos adicionales (ej. `channel=1` vs `channel=2` o comandos de movimiento
-     * `http://<ip>/cgi-bin/ptz.cgi?action=moveTo&code=PositionAbs&arg1=P&arg2=T&arg3=Z`), validar las URLs en las pruebas de campo.
      */
     suspend fun moveToPosition(
         pan: Int = 0,
