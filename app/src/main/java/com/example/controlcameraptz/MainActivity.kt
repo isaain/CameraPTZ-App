@@ -109,9 +109,7 @@ class WatermarkedVideoRecorder(
                     try {
                         val canvas = inputSurface?.lockCanvas(null)
                         if (canvas != null) {
-                            withContext(Dispatchers.Main) {
-                                viewContainer.draw(canvas)
-                            }
+                            drawFrameWithPixelCopy(canvas, encWidth, encHeight)
                             inputSurface?.unlockCanvasAndPost(canvas)
                         }
                         drainEncoder(bufferInfo, false)
@@ -131,6 +129,37 @@ class WatermarkedVideoRecorder(
         } catch (e: Exception) {
             e.printStackTrace()
             isRecording = false
+        }
+    }
+
+    private suspend fun drawFrameWithPixelCopy(canvas: Canvas, encWidth: Int, encHeight: Int) {
+        try {
+            var drawnVideo = false
+            val surfaceView = findSurfaceView(viewContainer)
+            if (surfaceView != null && surfaceView.width > 0 && surfaceView.height > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val bitmap = Bitmap.createBitmap(surfaceView.width, surfaceView.height, Bitmap.Config.ARGB_8888)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                PixelCopy.request(surfaceView, bitmap, { result ->
+                    if (result == PixelCopy.SUCCESS) {
+                        canvas.drawBitmap(bitmap, null, Rect(0, 0, encWidth, encHeight), null)
+                        drawnVideo = true
+                    }
+                    latch.countDown()
+                }, Handler(Looper.getMainLooper()))
+                try {
+                    latch.await(35, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+            if (!drawnVideo) {
+                canvas.drawColor(Color.parseColor("#12161A"))
+            }
+            withContext(Dispatchers.Main) {
+                viewContainer.draw(canvas)
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -295,14 +324,30 @@ class MainActivity : AppCompatActivity() {
                     0 -> { // RGB Fullscreen
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.GONE
+                        findViewById<VLCVideoLayout>(R.id.videoRgb)?.post {
+                            findViewById<VLCVideoLayout>(R.id.videoRgb)?.requestLayout()
+                            frameRgb.requestLayout()
+                        }
                     }
                     1 -> { // Thermal Fullscreen
                         frameRgb.visibility = View.GONE
                         frameThermal.visibility = View.VISIBLE
+                        findViewById<VLCVideoLayout>(R.id.videoThermal)?.post {
+                            findViewById<VLCVideoLayout>(R.id.videoThermal)?.requestLayout()
+                            frameThermal.requestLayout()
+                            findViewById<View>(R.id.videoContainer)?.requestLayout()
+                        }
                     }
                     2 -> { // Dual Split
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.VISIBLE
+                        findViewById<VLCVideoLayout>(R.id.videoRgb)?.post {
+                            findViewById<VLCVideoLayout>(R.id.videoRgb)?.requestLayout()
+                        }
+                        findViewById<VLCVideoLayout>(R.id.videoThermal)?.post {
+                            findViewById<VLCVideoLayout>(R.id.videoThermal)?.requestLayout()
+                            findViewById<View>(R.id.videoContainer)?.requestLayout()
+                        }
                     }
                 }
                 findViewById<View>(R.id.videoContainer)?.requestLayout()

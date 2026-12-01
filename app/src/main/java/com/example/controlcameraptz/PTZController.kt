@@ -204,7 +204,10 @@ class PTZController(
             val urls = listOf(
                 "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&point=$clampedX,$clampedY",
                 "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=1&point=$clampedX,$clampedY",
+                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&x=$clampedX&y=$clampedY",
                 "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&x=$clampedX&y=$clampedY",
+                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&channel=2&x=$clampedX&y=$clampedY",
+                "http://$ip/cgi-bin/thermalMatrix.cgi?action=getTemp&point=$clampedX,$clampedY",
                 "http://$ip/cgi-bin/devicemanager.cgi?action=getSpotTemp&x=$clampedX&y=$clampedY"
             )
 

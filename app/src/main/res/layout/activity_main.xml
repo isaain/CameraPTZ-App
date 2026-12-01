@@ -154,58 +154,6 @@
                         android:layout_width="0dp"
                         android:layout_height="0dp"
                         android:layout_weight="1" />
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="#B316191C"
-                        android:orientation="horizontal"
-                        android:padding="4dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical">
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="TILT / ELEV"
-                                android:textColor="#888888"
-                                android:textSize="8sp"/>
-                            <TextView
-                                android:id="@+id/tvTilt"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="-12.4°"
-                                android:textColor="#FFFFFF"
-                                android:textSize="11sp"
-                                android:textStyle="bold"/>
-                        </LinearLayout>
-
-                        <View
-                            android:layout_width="10dp"
-                            android:layout_height="match_parent"/>
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical">
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="ZOOM"
-                                android:textColor="#888888"
-                                android:textSize="8sp"/>
-                            <TextView
-                                android:id="@+id/tvZoom"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="4.2x"
-                                android:textColor="#FFFFFF"
-                                android:textSize="11sp"
-                                android:textStyle="bold"/>
-                        </LinearLayout>
-                    </LinearLayout>
                 </LinearLayout>
             </FrameLayout>
 
