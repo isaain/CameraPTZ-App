@@ -312,7 +312,7 @@ class MainActivity : AppCompatActivity() {
         val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
         val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
 
-        val options = arrayOf("RGB", "Thermal", "Dual Split")
+        val options = arrayOf("RGB", "Dual Split")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
@@ -329,16 +329,7 @@ class MainActivity : AppCompatActivity() {
                             frameRgb.requestLayout()
                         }
                     }
-                    1 -> { // Thermal Fullscreen
-                        frameRgb.visibility = View.GONE
-                        frameThermal.visibility = View.VISIBLE
-                        findViewById<VLCVideoLayout>(R.id.videoThermal)?.post {
-                            findViewById<VLCVideoLayout>(R.id.videoThermal)?.requestLayout()
-                            frameThermal.requestLayout()
-                            findViewById<View>(R.id.videoContainer)?.requestLayout()
-                        }
-                    }
-                    2 -> { // Dual Split
+                    1 -> { // Dual Split
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.VISIBLE
                         findViewById<VLCVideoLayout>(R.id.videoRgb)?.post {
@@ -359,7 +350,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun isThermalModeActive(): Boolean {
         val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
-        return spinnerView?.selectedItemPosition == 1 || spinnerView?.selectedItemPosition == 2
+        return spinnerView?.selectedItemPosition == 1
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -563,11 +554,17 @@ class MainActivity : AppCompatActivity() {
             videoRecorder = WatermarkedVideoRecorder(this, videoContainer, mp4File)
             videoRecorder?.start()
 
+            // Activar grabación nativa RTSP de LibVLC en la carpeta Movies (cero pantalla negra)
+            mediaPlayerRgb?.record(publicMoviesDir.absolutePath)
+            if (findViewById<FrameLayout>(R.id.frameThermal).visibility == View.VISIBLE) {
+                mediaPlayerThermal?.record(publicMoviesDir.absolutePath)
+            }
+
             isRecording = true
             val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
             btnRecord.text = "⏹ STOP RECORDING"
             btnRecord.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#AA2222"))
-            Toast.makeText(this, "🔴 Recording video", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "🔴 Recording video to Movies/ControlCameraPTZ", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             e.printStackTrace()
             Toast.makeText(this, "Recording error: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -578,6 +575,8 @@ class MainActivity : AppCompatActivity() {
         try {
             videoRecorder?.stop()
             videoRecorder = null
+            mediaPlayerRgb?.record(null)
+            mediaPlayerThermal?.record(null)
             isRecording = false
 
             val btnRecord = findViewById<Button>(R.id.btnRecordVideo)

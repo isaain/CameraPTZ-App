@@ -8,7 +8,9 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
@@ -343,4 +345,21 @@ fun toggleContainerRecording(
         }
         onRecordingStopped(latestFile?.absolutePath)
     }
+}
+
+/**
+ * Busca recursivamente una vista de tipo [SurfaceView] dentro de una jerarquía de vistas.
+ *
+ * @param view Vista raíz o contenedor a inspeccionar.
+ * @return La primera [SurfaceView] encontrada dentro de la jerarquía, o `null` si no existe.
+ */
+fun findSurfaceView(view: View): SurfaceView? {
+    if (view is android.view.SurfaceView) return view
+    if (view is android.view.ViewGroup) {
+        for (i in 0 until view.childCount) {
+            val child = findSurfaceView(view.getChildAt(i))
+            if (child != null) return child
+        }
+    }
+    return null
 }
