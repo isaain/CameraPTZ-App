@@ -267,11 +267,11 @@ class PTZController(
             val ip = getCleanIp()
 
             val urls = listOf(
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&point=$clampedX,$clampedY",
                 "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=1&point=$clampedX,$clampedY",
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&x=$clampedX&y=$clampedY",
+                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&point=$clampedX,$clampedY",
+                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=1&x=$clampedX&y=$clampedY",
+                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&channel=1&x=$clampedX&y=$clampedY",
                 "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&channel=2&x=$clampedX&y=$clampedY",
                 "http://$ip/cgi-bin/thermalMatrix.cgi?action=getTemp&point=$clampedX,$clampedY",
                 "http://$ip/cgi-bin/devicemanager.cgi?action=getSpotTemp&x=$clampedX&y=$clampedY"
             )
@@ -287,9 +287,9 @@ class PTZController(
                         Log.d("ThermalReading", "DIAGNOSTIC -> URL: $url | HTTP Code: $code | Raw Response: $truncatedBody")
 
                         if (response.isSuccessful && bodyStr.isNotBlank()) {
-                            val tempMatch = Regex("(?:temp(?:erature)?|spotTemp|value|Celsius|t)=([+-]?[0-9.]+)").find(bodyStr)
-                            val minMatch = Regex("(?:min(?:Temp)?)=([+-]?[0-9.]+)").find(bodyStr)
-                            val maxMatch = Regex("(?:max(?:Temp)?)=([+-]?[0-9.]+)").find(bodyStr)
+                            val tempMatch = Regex("(?:temp(?:erature)?|spotTemp|value|Celsius|t)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
+                            val minMatch = Regex("(?:min(?:Temp)?)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
+                            val maxMatch = Regex("(?:max(?:Temp)?)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
 
                             val rawTemp = tempMatch?.groupValues?.get(1)?.toDoubleOrNull()
                                 ?: bodyStr.trim().toDoubleOrNull()
