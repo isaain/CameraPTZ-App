@@ -307,12 +307,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Configura el selector de modos de visualización en el Spinner superior (`spinnerViewMode`).
+     *
+     * Modos soportados:
+     * - **0 (RGB):** Muestra el canal óptico/RGB a pantalla completa (`frameRgb` visible, `frameThermal` oculto).
+     * - **1 (Thermal):** Muestra el flujo térmico a pantalla completa 100% (`frameRgb` oculto, `frameThermal` visible con `weight = 1f`), asegurando la reproducción activa del reproductor térmico.
+     * - **2 (Dual Split):** Muestra ambas transmisiones lado a lado (`frameRgb` y `frameThermal` visibles con `weight = 1f` cada uno).
+     */
     private fun setupViewModes() {
         val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
         val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
         val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
 
-        val options = arrayOf("RGB", "Dual Split")
+        val options = arrayOf("RGB", "Thermal", "Dual Split")
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
@@ -320,24 +328,50 @@ class MainActivity : AppCompatActivity() {
 
         spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val paramsRgb = frameRgb.layoutParams as LinearLayout.LayoutParams
+                val paramsThermal = frameThermal.layoutParams as LinearLayout.LayoutParams
+
                 when (position) {
                     0 -> { // RGB Fullscreen
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.GONE
+                        paramsRgb.weight = 1f
+                        paramsThermal.weight = 0f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        mediaPlayerRgb?.play()
                         findViewById<VLCVideoLayout>(R.id.videoRgb)?.post {
                             findViewById<VLCVideoLayout>(R.id.videoRgb)?.requestLayout()
-                            frameRgb.requestLayout()
                         }
                     }
-                    1 -> { // Dual Split
+                    1 -> { // Thermal Fullscreen
+                        frameRgb.visibility = View.GONE
+                        frameThermal.visibility = View.VISIBLE
+                        paramsRgb.weight = 0f
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        mediaPlayerThermal?.play()
+                        findViewById<VLCVideoLayout>(R.id.videoThermal)?.post {
+                            findViewById<VLCVideoLayout>(R.id.videoThermal)?.requestLayout()
+                            frameThermal.requestLayout()
+                            findViewById<View>(R.id.videoContainer)?.requestLayout()
+                        }
+                    }
+                    2 -> { // Dual Split
                         frameRgb.visibility = View.VISIBLE
                         frameThermal.visibility = View.VISIBLE
+                        paramsRgb.weight = 1f
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        mediaPlayerRgb?.play()
+                        mediaPlayerThermal?.play()
                         findViewById<VLCVideoLayout>(R.id.videoRgb)?.post {
                             findViewById<VLCVideoLayout>(R.id.videoRgb)?.requestLayout()
                         }
                         findViewById<VLCVideoLayout>(R.id.videoThermal)?.post {
                             findViewById<VLCVideoLayout>(R.id.videoThermal)?.requestLayout()
-                            findViewById<View>(R.id.videoContainer)?.requestLayout()
                         }
                     }
                 }
@@ -348,9 +382,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Comprueba si el modo térmico está activo (ya sea en modo Thermal Fullscreen o Dual Split).
+     *
+     * @return `true` si la vista térmica está visible para lectura de temperatura táctil; `false` en caso contrario.
+     */
     private fun isThermalModeActive(): Boolean {
         val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
-        return spinnerView?.selectedItemPosition == 1
+        return spinnerView?.selectedItemPosition == 1 || spinnerView?.selectedItemPosition == 2
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -395,6 +434,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Consulta la temperatura radiométrica del punto seleccionado en el sensor térmico y actualiza la UI.
+     *
+     * Muestra la temperatura puntual junto con el rango mínimo y máximo de la escena cuando la cámara
+     * los provee, gestiona la cancelación de tareas previas para evitar condiciones de carrera,
+     * respeta el conmutador de ocultamiento de datos (`switchHideData`) y programa
+     * el ocultamiento automático tras 4 segundos.
+     *
+     * @param sensorX Coordenada X en el sensor térmico (`0..639`).
+     * @param sensorY Coordenada Y en el sensor térmico (`0..511`).
+     * @param tvReading Componente TextView para mostrar el resultado térmico.
+     */
     @SuppressLint("SetTextI18n")
     private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView) {
         val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
@@ -405,7 +456,7 @@ class MainActivity : AppCompatActivity() {
 
         updatePtzCredentialsFromUi()
 
-        // Evitar condiciones de carrera: cancelar cualquier consulta de temperatura previa en vuelo
+        // Cancelar consulta térmica previa en vuelo para prevenir condiciones de carrera en UI
         thermalJob?.cancel()
         thermalJob = lifecycleScope.launch(Dispatchers.Main) {
             val result = ptzController.getSpotTemperature(sensorX, sensorY)
@@ -418,7 +469,16 @@ class MainActivity : AppCompatActivity() {
             if (result.temperature != null && result.temperature.isFinite()) {
                 val tempC = result.temperature
                 val formattedTemp = String.format(Locale.getDefault(), "%.1f", tempC)
-                tvReading.text = "${formattedTemp}°C"
+
+                val textToShow = if (result.minTemp != null && result.minTemp.isFinite() && result.maxTemp != null && result.maxTemp.isFinite()) {
+                    val minF = String.format(Locale.getDefault(), "%.1f", result.minTemp)
+                    val maxF = String.format(Locale.getDefault(), "%.1f", result.maxTemp)
+                    "Spot: ${formattedTemp}°C\nMin: ${minF}°C | Max: ${maxF}°C"
+                } else {
+                    "${formattedTemp}°C"
+                }
+
+                tvReading.text = textToShow
                 tvReading.visibility = View.VISIBLE
             } else {
                 tvReading.text = "Temperatura: No disponible"

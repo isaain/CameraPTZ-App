@@ -20,6 +20,14 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 
+/**
+ * Resultado de una lectura de temperatura puntual o radiométrica en el sensor térmico.
+ *
+ * @property temperature Temperatura puntual en grados Celsius.
+ * @property minTemp Temperatura mínima detectada en la escena o sensor.
+ * @property maxTemp Temperatura máxima detectada en la escena o sensor.
+ * @property errorMessage Mensaje de error si la lectura no estuvo disponible.
+ */
 data class ThermalReadingResult(
     val temperature: Double?,
     val minTemp: Double?,
@@ -27,6 +35,13 @@ data class ThermalReadingResult(
     val errorMessage: String?
 )
 
+/**
+ * Controlador de la cámara PTZ (Óptica y Térmica) mediante comandos CGI HTTP (Digest/Basic Auth).
+ *
+ * @property cameraIp Dirección IP de la cámara.
+ * @property username Nombre de usuario para autenticación.
+ * @property password Contraseña para autenticación.
+ */
 class PTZController(
     var cameraIp: String = "192.168.1.108",
     var username: String = "admin",
@@ -62,6 +77,11 @@ class PTZController(
             .build()
     }
 
+    /**
+     * Extrae y limpia la dirección IP operativa de la cámara desde el campo configurado.
+     *
+     * @return Dirección IP en formato limpio (ej. `192.168.1.108`).
+     */
     fun getCleanIp(): String {
         return try {
             var clean = cameraIp.trim()
@@ -75,6 +95,13 @@ class PTZController(
         }
     }
 
+    /**
+     * Inicia el movimiento PTZ de la cámara con la velocidad especificada.
+     *
+     * @param code Código de movimiento PTZ (ej. `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"ZoomTele"`).
+     * @param speed Velocidad de movimiento (`1..8`, por defecto `8`).
+     * @return `"OK"` si la petición fue exitosa, o código/mensaje de error.
+     */
     suspend fun startMove(code: String, speed: Int = 8): String {
         return withContext(Dispatchers.IO) {
             try {
@@ -111,6 +138,12 @@ class PTZController(
         }
     }
 
+    /**
+     * Detiene el movimiento PTZ en curso.
+     *
+     * @param code Código de comando PTZ asociado.
+     * @return `"OK"` si se detuvo correctamente, o error.
+     */
     suspend fun stopMove(code: String = "Up"): String {
         return withContext(Dispatchers.IO) {
             try {
@@ -145,6 +178,14 @@ class PTZController(
         }
     }
 
+    /**
+     * Envía un comando PTZ por un tiempo determinado y luego lo detiene.
+     *
+     * @param code Código de movimiento.
+     * @param speed Velocidad (`1..8`).
+     * @param durationMs Duración en milisegundos.
+     * @return Resultado del comando.
+     */
     suspend fun sendCommand(code: String, speed: Int = 8, durationMs: Long = 500): String {
         return withContext(Dispatchers.IO) {
             val startRes = startMove(code, speed)
@@ -156,6 +197,12 @@ class PTZController(
         }
     }
 
+    /**
+     * Toma una instantánea (fotografía) desde el canal indicado de la cámara.
+     *
+     * @param channel Canal de la cámara (`1` para térmico u óptico según modelo, `2` para el alternativo).
+     * @return Arreglo de bytes con la imagen JPEG, o `null` si falla.
+     */
     suspend fun takeSnapshot(channel: Int): ByteArray? {
         return withContext(Dispatchers.IO) {
             try {
@@ -178,18 +225,42 @@ class PTZController(
     }
 
     /**
+     * Valida si un valor de temperatura puntual devuelto por la cámara es numéricamente válido,
+     * finito y coherente dentro del rango de medición físico admisible (`-40.0°C .. 550.0°C`).
+     *
+     * @param temp Valor numérico de temperatura a validar.
+     * @param minTemp Límite mínimo opcional de temperatura reportado por la escena.
+     * @param maxTemp Límite máximo opcional de temperatura reportado por la escena.
+     * @return `true` si el valor es numéricamente válido y coherente; `false` en caso contrario.
+     */
+    private fun isValidThermalTemperature(
+        temp: Double?,
+        minTemp: Double?,
+        maxTemp: Double?
+    ): Boolean {
+        if (temp == null || !temp.isFinite()) return false
+        val minPhysical = -40.0
+        val maxPhysical = 550.0
+        if (temp !in minPhysical..maxPhysical) return false
+        if (minTemp != null && maxTemp != null && minTemp <= maxTemp) {
+            val margin = 10.0
+            if (temp !in (minTemp - margin)..(maxTemp + margin)) return false
+        }
+        return true
+    }
+
+    /**
      * Consulta la temperatura puntual en las coordenadas del sensor térmico ([sensorX], [sensorY]).
      *
      * ### Validación de Escala Radiométrica y Linealidad:
-     * - Las paletas térmicas visuales (White-Hot, Black-Hot, Ironbow) aplican ecualización no lineal de histograma (HEQ/AGC).
+     * * Las paletas térmicas visuales (White-Hot, Black-Hot, Ironbow) aplican ecualización no lineal de histograma (HEQ/AGC).
      *   Por ello, esta función consulta directamente las APIs radiométricas CGI de la cámara para obtener lecturas térmicas reales
      *   en grados Celsius, evitando estimaciones basadas en brillo/intensidad de píxeles visuales.
      *
      * ### Validación de Rango Coherente:
-     * - Mapea y delimita las coordenadas al rango nativo del sensor `640x512` (`sensorX in 0..639`, `sensorY in 0..511`).
-     * - Descarta valores finitos no válidos (`NaN`, `Infinity`).
-     * - Comprueba que la temperatura se encuentre dentro del rango físico admisible de la cámara (`-40.0°C .. 550.0°C`).
-     * - Si la cámara expone límites de escena ([minTemp], [maxTemp]), valida coherencia adicional.
+     * * Mapea y delimita las coordenadas al rango nativo del sensor `640x512` (`sensorX in 0..639`, `sensorY in 0..511`).
+     * * Descarta valores finitos no válidos (`NaN`, `Infinity`).
+     * * Comprueba que la temperatura se encuentre dentro del rango físico admisible de la cámara (`-40.0°C .. 550.0°C`).
      *
      * @param sensorX Coordenada horizontal en el sensor (`0..639`).
      * @param sensorY Coordenada vertical en el sensor (`0..511`).
@@ -260,8 +331,8 @@ class PTZController(
      * y un manejo limpio de excepciones de conexión o cancelación.
      *
      * ### Modos de Operación:
-     * 1. **Por Preset ([presetIndex] != null):** Envía el comando CGI `action=gotoserver&code=GotoPreset`.
-     * 2. **Por Coordenadas Ángulo/Zoom ([presetIndex] == null):** Envía el comando CGI `action=moveTo&code=PositionAbs`.
+     * * **Por Preset ([presetIndex] != null):** Envía el comando CGI `action=gotoserver&code=GotoPreset`.
+     * * **Por Coordenadas Ángulo/Zoom ([presetIndex] == null):** Envía el comando CGI `action=moveTo&code=PositionAbs`.
      *
      * @param pan Ángulo o posición horizontal Pan (rango estándar `0..3600` en décimas de grado o grados `0..360`).
      * @param tilt Ángulo o posición vertical Tilt (rango estándar `-900..900` en décimas de grado; `-900` = mirando al suelo).
@@ -295,7 +366,7 @@ class PTZController(
                     } else {
                         listOf(
                             "http://$ip/cgi-bin/ptz.cgi?action=moveTo&channel=1&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed",
-                            "http://$ip/cgi-bin/ptz.cgi?action=moveTo&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed",
+                            "http://$ip/cgi-bin/ptz.cgi?action=moveTo&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom",
                             "http://$ip/cgi-bin/ptz.cgi?action=start&channel=1&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed"
                         )
                     }
