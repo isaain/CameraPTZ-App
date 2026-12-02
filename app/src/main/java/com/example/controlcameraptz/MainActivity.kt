@@ -221,6 +221,19 @@ class MainActivity : AppCompatActivity() {
         return spinnerView?.selectedItemPosition == 1 || spinnerView?.selectedItemPosition == 2
     }
 
+    /** Identificador de la consulta térmica en curso para descartar respuestas desactualizadas. */
+    private var thermalRequestId = 0L
+
+    /**
+     * Configura el listener táctil sobre el overlay térmico para medición puntual de temperatura.
+     *
+     * - En modo Thermal y Dual Split habilita la medición; en RGB la deshabilita.
+     * - Solo consulta en ACTION_UP (no en ACTION_DOWN) para evitar peticiones duplicadas.
+     * - Descarta toques fuera del área útil de video (márgenes negros).
+     * - Muestra "Consultando temperatura..." mientras la petición está en vuelo.
+     * - Utiliza un requestId creciente para que una respuesta antigua no sobrescriba un toque más reciente.
+     * - Respeta el switch HIDE DATA: si está activo, oculta el resultado y no consulta.
+     */
     @SuppressLint("ClickableViewAccessibility")
     private fun setupThermalTapListener() {
         val touchOverlay = findViewById<View>(R.id.thermalTouchOverlay) ?: return
@@ -240,7 +253,7 @@ class MainActivity : AppCompatActivity() {
                         return@setOnTouchListener true
                     }
 
-                    val point = mapViewTapToSensorPoint(
+                    val result = mapViewTapToSensorPoint(
                         touchX = event.x,
                         touchY = event.y,
                         viewWidth = v.width,
@@ -249,13 +262,31 @@ class MainActivity : AppCompatActivity() {
                         sensorHeight = 512
                     )
 
+                    if (!result.insideImage || result.point == null) {
+                        tvReading.text = "Seleccione un punto dentro del área térmica"
+                        tvReading.visibility = View.VISIBLE
+                        hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+                        hideReadingRunnable = Runnable { tvReading.visibility = View.GONE }
+                        hideReadingRunnable?.let { tvReading.postDelayed(it, 4000L) }
+                        return@setOnTouchListener true
+                    }
+
+                    val point = result.point
                     android.util.Log.d(
                         "ThermalTap",
-                        "Tap en visor térmico (${event.x}, ${event.y}) -> Mapeado exacto a Sensor 640x512: (${point.x}, ${point.y})"
+                        "Tap en visor térmico (${event.x}, ${event.y}) -> Sensor 640x512: (${point.x}, ${point.y})"
                     )
 
-                    onThermalPointTapped(point.x, point.y, tvReading)
+                    tvReading.text = "Consultando temperatura..."
+                    tvReading.visibility = View.VISIBLE
+
+                    val currentRequestId = ++thermalRequestId
+                    onThermalPointTapped(point.x, point.y, tvReading, currentRequestId)
                     v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    tvReading.visibility = View.GONE
                     true
                 }
                 else -> true
@@ -266,17 +297,23 @@ class MainActivity : AppCompatActivity() {
     /**
      * Consulta la temperatura radiométrica del punto seleccionado en el sensor térmico y actualiza la UI.
      *
-     * Muestra la temperatura puntual junto con el rango mínimo y máximo de la escena cuando la cámara
-     * los provee, gestiona la cancelación de tareas previas para evitar condiciones de carrera,
-     * respeta el conmutador de ocultamiento de datos (`switchHideData`) y programa
-     * el ocultamiento automático tras 4 segundos.
+     * Flujo de trabajo:
+     * 1. Respeta el conmutador `switchHideData`: si está activo, oculta cualquier indicador y sale.
+     * 2. Cancela cualquier consulta térmica previa en vuelo para evitar condiciones de carrera.
+     * 3. Consulta [PTZController.getSpotTemperature] con las coordenadas del sensor.
+     * 4. Utiliza [requestId] para ignorar respuestas de toques obsoletos.
+     * 5. Si hay temperatura válida y min/max de la escena, calcula la posición relativa del punto
+     *    dentro del rango `minTemp..maxTemp` y la muestra junto con Spot/Min/Max.
+     * 6. Si faltan min/max o el valor no es válido, muestra un mensaje claro sin inventar valores.
+     * 7. Oculta el indicador automáticamente tras 4 segundos.
      *
      * @param sensorX Coordenada X en el sensor térmico (`0..639`).
      * @param sensorY Coordenada Y en el sensor térmico (`0..511`).
      * @param tvReading Componente TextView para mostrar el resultado térmico.
+     * @param requestId Identificador de la petición; se ignora si ya llegó una más reciente.
      */
     @SuppressLint("SetTextI18n")
-    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView) {
+    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView, requestId: Long) {
         val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
         if (switchHideData?.isChecked == true) {
             tvReading.visibility = View.GONE
@@ -290,6 +327,11 @@ class MainActivity : AppCompatActivity() {
         thermalJob = lifecycleScope.launch(Dispatchers.Main) {
             val result = ptzController.getSpotTemperature(sensorX, sensorY)
 
+            // Ignorar si llegó una consulta más reciente mientras esta estaba en vuelo
+            if (requestId != thermalRequestId) {
+                return@launch
+            }
+
             if (switchHideData?.isChecked == true) {
                 tvReading.visibility = View.GONE
                 return@launch
@@ -297,20 +339,37 @@ class MainActivity : AppCompatActivity() {
 
             if (result.temperature != null && result.temperature.isFinite()) {
                 val tempC = result.temperature
-                val formattedTemp = String.format(Locale.getDefault(), "%.1f", tempC)
+                val formattedTemp = String.format(Locale.getDefault(), "%.1f °C", tempC)
 
                 val textToShow = if (result.minTemp != null && result.minTemp.isFinite() && result.maxTemp != null && result.maxTemp.isFinite()) {
-                    val minF = String.format(Locale.getDefault(), "%.1f", result.minTemp)
-                    val maxF = String.format(Locale.getDefault(), "%.1f", result.maxTemp)
-                    "Spot: ${formattedTemp}°C\nMin: ${minF}°C | Max: ${maxF}°C"
+                    val minF = String.format(Locale.getDefault(), "%.1f °C", result.minTemp)
+                    val maxF = String.format(Locale.getDefault(), "%.1f °C", result.maxTemp)
+
+                    val minVal = result.minTemp!!
+                    val maxVal = result.maxTemp!!
+                    // Calcular posición relativa del punto dentro del rango min..max
+                    val range = maxVal - minVal
+                    val relativePos = if (range > 0) {
+                        ((tempC - minVal) / range * 100.0).coerceIn(0.0, 100.0)
+                    } else {
+                        50.0 // rango inválido/cero: punto en el centro por definición
+                    }
+                    val posF = String.format(Locale.getDefault(), "%.0f", relativePos)
+
+                    "Temperatura: $formattedTemp\n" +
+                            "Rango: $minF - $maxF (${posF}% del rango)\n" +
+                            "Punto: ($sensorX, $sensorY)"
                 } else {
-                    "${formattedTemp}°C"
+                    "Temperatura: $formattedTemp\n" +
+                            "Punto: ($sensorX, $sensorY)\n" +
+                            "Rango min/max: No disponible"
                 }
 
                 tvReading.text = textToShow
                 tvReading.visibility = View.VISIBLE
             } else {
-                tvReading.text = "Temperatura: No disponible"
+                val errorMsg = if (result.errorMessage != null) result.errorMessage else "Temperatura: No disponible"
+                tvReading.text = errorMsg + "\nPunto: ($sensorX, $sensorY)"
                 tvReading.visibility = View.VISIBLE
             }
 
