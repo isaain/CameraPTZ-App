@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libVLC: LibVLC
     private var mediaPlayerRgb: MediaPlayer? = null
     private var mediaPlayerThermal: MediaPlayer? = null
-    private val ptzController = PTZController()
+    private val ptzController by lazy { PTZController() }
     private var isRecording = false
     private var hideReadingRunnable: Runnable? = null
     private var ptzJob: Job? = null
@@ -77,24 +77,37 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-        hideSystemUI()
+        try {
+            setContentView(R.layout.activity_main)
+        } catch (e: Throwable) {
+            android.util.Log.e("AppStartup", "Error crítico al inflar el layout activity_main", e)
+            return
+        }
 
-        checkPermissions()
-        setupViewModes()
-        setupSwitches()
-        setupTouchPad()
-        setupRecordButton()
-        setupPanelToggle()
-        setupIpField()
-        setupThermalTapListener()
-        initLibVlcStreams()
+        safelyRunInit("hideSystemUI") { hideSystemUI() }
+        safelyRunInit("checkPermissions") { checkPermissions() }
+        safelyRunInit("setupViewModes") { setupViewModes() }
+        safelyRunInit("setupSwitches") { setupSwitches() }
+        safelyRunInit("setupTouchPad") { setupTouchPad() }
+        safelyRunInit("setupRecordButton") { setupRecordButton() }
+        safelyRunInit("setupPanelToggle") { setupPanelToggle() }
+        safelyRunInit("setupIpField") { setupIpField() }
+        safelyRunInit("setupThermalTapListener") { setupThermalTapListener() }
+        safelyRunInit("initLibVlcStreams") { initLibVlcStreams() }
+    }
+
+    private inline fun safelyRunInit(stepName: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            android.util.Log.e("AppStartup", "Error durante inicialización: $stepName", e)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            hideSystemUI()
+            safelyRunInit("hideSystemUI_onFocus") { hideSystemUI() }
         }
     }
 
@@ -117,7 +130,7 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.e("AppStartup", "Error en hideSystemUI", e)
         }
     }
 
@@ -145,7 +158,7 @@ class MainActivity : AppCompatActivity() {
      * - **2 (Dual Split):** Muestra ambas transmisiones lado a lado (`frameRgb` y `frameThermal` visibles con `weight = 1f` cada uno).
      */
     private fun setupViewModes() {
-        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode) ?: return
         val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
         val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
         val videoRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
@@ -159,8 +172,9 @@ class MainActivity : AppCompatActivity() {
 
         spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val paramsRgb = frameRgb.layoutParams as LinearLayout.LayoutParams
-                val paramsThermal = frameThermal.layoutParams as LinearLayout.LayoutParams
+                if (frameRgb == null || frameThermal == null) return
+                val paramsRgb = frameRgb.layoutParams as? LinearLayout.LayoutParams ?: return
+                val paramsThermal = frameThermal.layoutParams as? LinearLayout.LayoutParams ?: return
 
                 when (position) {
                     0 -> { // RGB Fullscreen
@@ -170,7 +184,9 @@ class MainActivity : AppCompatActivity() {
                         paramsThermal.weight = 0f
                         frameRgb.layoutParams = paramsRgb
                         frameThermal.layoutParams = paramsThermal
-                        mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
+                        if (videoRgb != null) {
+                            mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
+                        }
                         mediaPlayerRgb?.play()
                         videoRgb?.post { videoRgb.requestLayout() }
                     }
@@ -181,7 +197,9 @@ class MainActivity : AppCompatActivity() {
                         paramsThermal.weight = 1f
                         frameRgb.layoutParams = paramsRgb
                         frameThermal.layoutParams = paramsThermal
-                        mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
+                        if (videoThermal != null) {
+                            mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
+                        }
                         mediaPlayerThermal?.play()
                         videoThermal?.post {
                             videoThermal.requestLayout()
@@ -196,8 +214,8 @@ class MainActivity : AppCompatActivity() {
                         paramsThermal.weight = 1f
                         frameRgb.layoutParams = paramsRgb
                         frameThermal.layoutParams = paramsThermal
-                        mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
-                        mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
+                        if (videoRgb != null) mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
+                        if (videoThermal != null) mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
                         mediaPlayerRgb?.play()
                         mediaPlayerThermal?.play()
                         videoRgb?.post { videoRgb.requestLayout() }
@@ -419,15 +437,15 @@ class MainActivity : AppCompatActivity() {
         val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
         val tvReading = findViewById<TextView>(R.id.tvThermalReading)
 
-        switchHideData.setOnCheckedChangeListener { _, isChecked ->
+        switchHideData?.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) {
                 thermalJob?.cancel()
-                overlayCh1.visibility = View.GONE
-                overlayCh2.visibility = View.GONE
+                overlayCh1?.visibility = View.GONE
+                overlayCh2?.visibility = View.GONE
                 tvReading?.visibility = View.GONE
             } else {
-                overlayCh1.visibility = View.VISIBLE
-                overlayCh2.visibility = View.VISIBLE
+                overlayCh1?.visibility = View.VISIBLE
+                overlayCh2?.visibility = View.VISIBLE
             }
         }
     }
@@ -592,28 +610,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getStreamUrl(channel: Int): String {
-        val input = findViewById<EditText>(R.id.etIpVideo).text.toString().trim()
-        if (input.isEmpty()) {
-            return "rtsp://admin:admin@192.168.1.108:554/cam/realmonitor?channel=$channel&subtype=0"
-        }
-
-        if (input.contains("channel=")) {
-            return input.replace(Regex("channel=\\d+"), "channel=$channel")
-        }
-
-        var clean = input
-        if (!clean.startsWith("rtsp://") && !clean.startsWith("http://")) {
-            clean = "rtsp://$clean"
-        }
-
-        val scheme = clean.substringBefore("://")
-        val rest = clean.substringAfter("://")
-        val hostAndPort = rest.substringBefore("/")
-
-        val host = hostAndPort.substringBefore(":")
-        val port = if (hostAndPort.contains(":")) hostAndPort.substringAfter(":") else "554"
-
-        return "$scheme://$host:$port/cam/realmonitor?channel=$channel&subtype=0"
+        val input = findViewById<EditText>(R.id.etIpVideo)?.text?.toString() ?: ""
+        return buildCameraStreamUrl(input, channel)
     }
 
     private fun reloadStreams() {
@@ -831,42 +829,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initLibVlcStreams() {
-        val options = ArrayList<String>().apply {
-            add("--network-caching=150")
-            add("--rtsp-tcp")
-        }
-
-        libVLC = LibVLC(this, options)
-
-        val urlOptical = getStreamUrl(1) // Channel 1 = Optical / RGB
-        val urlThermal = getStreamUrl(2) // Channel 2 = Thermal
-
-        android.util.Log.d("StreamChannelDebug", "INIT -> RGB MediaPlayer (Ch 1) URL: $urlOptical")
-        android.util.Log.d("StreamChannelDebug", "INIT -> Thermal MediaPlayer (Ch 2) URL: $urlThermal")
-
-        val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
-        mediaPlayerRgb = MediaPlayer(libVLC).apply {
-            attachViews(layoutRgb, null, false, false)
-            media = Media(libVLC, Uri.parse(urlOptical)).apply {
-                setHWDecoderEnabled(true, false)
+        try {
+            val options = ArrayList<String>().apply {
+                add("--network-caching=150")
+                add("--rtsp-tcp")
             }
-            play()
-        }
 
-        val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
-        mediaPlayerThermal = MediaPlayer(libVLC).apply {
-            attachViews(layoutThermal, null, false, false)
-            media = Media(libVLC, Uri.parse(urlThermal)).apply {
-                setHWDecoderEnabled(true, false)
+            libVLC = LibVLC(this, options)
+
+            val urlOptical = getStreamUrl(1) // Channel 1 = Optical / RGB
+            val urlThermal = getStreamUrl(2) // Channel 2 = Thermal
+
+            android.util.Log.d("StreamChannelDebug", "INIT -> RGB MediaPlayer (Ch 1) URL: $urlOptical")
+            android.util.Log.d("StreamChannelDebug", "INIT -> Thermal MediaPlayer (Ch 2) URL: $urlThermal")
+
+            val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
+            if (layoutRgb != null) {
+                mediaPlayerRgb = MediaPlayer(libVLC).apply {
+                    attachViews(layoutRgb, null, false, false)
+                    media = Media(libVLC, Uri.parse(urlOptical)).apply {
+                        setHWDecoderEnabled(true, false)
+                    }
+                    play()
+                }
             }
-            play()
+
+            val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
+            if (layoutThermal != null) {
+                mediaPlayerThermal = MediaPlayer(libVLC).apply {
+                    attachViews(layoutThermal, null, false, false)
+                    media = Media(libVLC, Uri.parse(urlThermal)).apply {
+                        setHWDecoderEnabled(true, false)
+                    }
+                    play()
+                }
+            }
+        } catch (e: Throwable) {
+            android.util.Log.e("MainActivity", "Error al inicializar LibVLC", e)
+            Toast.makeText(this, "Error al inicializar reproductor de video", Toast.LENGTH_LONG).show()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        mediaPlayerRgb?.release()
-        mediaPlayerThermal?.release()
-        libVLC.release()
+        try {
+            mediaPlayerRgb?.release()
+            mediaPlayerThermal?.release()
+            if (::libVLC.isInitialized) {
+                libVLC.release()
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
     }
 }

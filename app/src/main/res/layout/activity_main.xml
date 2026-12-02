@@ -92,8 +92,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:scaleX="0.8"
-            android:scaleY="0.8"
-            android:theme="@style/Theme.AppCompat" />
+            android:scaleY="0.8" />
 
         <View
             android:layout_width="6dp"

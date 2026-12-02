@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.robotx30.controlcameraptz"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.robotx30.controlcameraptz"
@@ -14,6 +14,9 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
+        }
     }
 
     buildTypes {
@@ -39,7 +42,7 @@ dependencies {
     implementation(libs.androidx.activity.ktx)
 
     // LibVLC para streaming RTSP de baja latencia
-    implementation("org.videolan.android:libvlc-all:3.6.0-eap5")
+    implementation("org.videolan.android:libvlc-all:3.7.8")
 
     // OkHttp y Digest Auth para comandos HTTP CGI de la PTZ
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
