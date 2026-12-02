@@ -12,7 +12,7 @@
         android:roundIcon="@drawable/ic_app_icon"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.AppCompat.NoActionBar"
+        android:theme="@style/Theme.ControlCameraPTZ"
         android:usesCleartextTraffic="true">
 
         <activity

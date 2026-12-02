@@ -71,13 +71,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libVLC: LibVLC
     private var mediaPlayerRgb: MediaPlayer? = null
     private var mediaPlayerThermal: MediaPlayer? = null
-    private val ptzController = PTZController()
+    private val ptzController by lazy { PTZController() }
     private var isRecording = false
     private var hideReadingRunnable: Runnable? = null
     private var ptzJob: Job? = null
     private var thermalJob: Job? = null
     /** Indica si LibVLC se inicializó correctamente. Se usa para evitar usar libVLC si falló el arranque. */
-    private var isLibVlcInitialized = false
 
     // --- Joystick PTZ (gamepad / control remoto) ---
     /** Zona muerta del joystick (0.0 .. 1.0). Por debajo de este valor se considera reposo. */
@@ -88,8 +87,6 @@ class MainActivity : AppCompatActivity() {
     private var lastJoystickSpeed = 1
     /** Job que ejecuta el envío diferido de startMove para no inundar la red. */
     private var joystickSendJob: Job? = null
-    /** Intervalo mínimo entre envíos de comandos PTZ (ms) para evitar inundar la red. */
-    private const val joystickMinSendIntervalMs = 200L
     /** Marca de tiempo del último envío de comando PTZ por joystick. */
     private var lastJoystickSendTimeMs = 0L
 
@@ -97,27 +94,35 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         try {
             setContentView(R.layout.activity_main)
-            hideSystemUI()
-
-            checkPermissions()
-            initLibVlcStreams()
-            setupViewModes()
-            setupSwitches()
-            setupTouchPad()
-            setupRecordButton()
-            setupPanelToggle()
-            setupIpField()
-            setupThermalTapListener()
         } catch (e: Throwable) {
-            android.util.Log.e("AppStartup", "onCreate -> Error fatal al iniciar: ${e.message}", e)
-            Toast.makeText(this, "Error fatal al iniciar: ${e.message}", Toast.LENGTH_LONG).show()
+            android.util.Log.e("AppStartup", "Error crítico al inflar el layout activity_main", e)
+            return
+        }
+
+        safelyRunInit("hideSystemUI") { hideSystemUI() }
+        safelyRunInit("checkPermissions") { checkPermissions() }
+        safelyRunInit("setupViewModes") { setupViewModes() }
+        safelyRunInit("setupSwitches") { setupSwitches() }
+        safelyRunInit("setupTouchPad") { setupTouchPad() }
+        safelyRunInit("setupRecordButton") { setupRecordButton() }
+        safelyRunInit("setupPanelToggle") { setupPanelToggle() }
+        safelyRunInit("setupIpField") { setupIpField() }
+        safelyRunInit("setupThermalTapListener") { setupThermalTapListener() }
+        safelyRunInit("initLibVlcStreams") { initLibVlcStreams() }
+    }
+
+    private inline fun safelyRunInit(stepName: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            android.util.Log.e("AppStartup", "Error durante inicialización: $stepName", e)
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            hideSystemUI()
+            safelyRunInit("hideSystemUI_onFocus") { hideSystemUI() }
         }
     }
 
@@ -193,8 +198,8 @@ class MainActivity : AppCompatActivity() {
         val absY = Math.abs(dy)
 
         val speed = when {
-            absX >= absY -> (absX * 8).coerceIn(1, 8).toInt()
-            else -> (absY * 8).coerceIn(1, 8).toInt()
+            absX >= absY -> (absX * 8f).coerceIn(1f, 8f).toInt()
+            else -> (absY * 8f).coerceIn(1f, 8f).toInt()
         }
 
         val direction = if (absX >= absY) {
@@ -293,7 +298,7 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            android.util.Log.e("AppStartup", "Error en hideSystemUI", e)
         }
     }
 
@@ -321,7 +326,7 @@ class MainActivity : AppCompatActivity() {
      * - **2 (Dual Split):** Muestra ambas transmisiones lado a lado (`frameRgb` y `frameThermal` visibles con `weight = 1f` cada uno).
      */
     private fun setupViewModes() {
-        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode) ?: return
         val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
         val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
         val videoRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
@@ -331,107 +336,65 @@ class MainActivity : AppCompatActivity() {
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
         spinnerView.adapter = adapter
 
+        spinnerView.setSelection(0)
+
         spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                try {
-                    val paramsRgb = (frameRgb.layoutParams as? LinearLayout.LayoutParams)
-                        ?: LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-                    val paramsThermal = (frameThermal.layoutParams as? LinearLayout.LayoutParams)
-                        ?: LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                if (frameRgb == null || frameThermal == null) return
+                val paramsRgb = frameRgb.layoutParams as? LinearLayout.LayoutParams ?: return
+                val paramsThermal = frameThermal.layoutParams as? LinearLayout.LayoutParams ?: return
 
-                    // Si LibVLC no se inicializó, no se pueden crear Media ni reproducir streams
-                    if (!isLibVlcInitialized) {
-                        android.util.Log.e("StreamChannelDebug", "VIEW_MODE -> LibVLC no inicializado, omitiendo reproducción")
-                        return
-                    }
-
-                    // URL por canal: 2 = Optical/RGB, 1 = Thermal. Nunca se cruzan.
-                    val urlRgb = getStreamUrl(2)
-                    val urlThermal = getStreamUrl(1)
-
-                    android.util.Log.d(
-                        "StreamChannelDebug",
-                        "VIEW_MODE_CHANGE -> RGB(Ch2) URL: $urlRgb | Thermal(Ch1) URL: $urlThermal | Mode: $position"
-                    )
-
-                    // Asigna cada canal a su propio reproductor. mediaPlayerThermal NUNCA recibe la URL de RGB.
-                    mediaPlayerRgb?.media = Media(libVLC, Uri.parse(urlRgb)).apply {
-                        setHWDecoderEnabled(true, false)
-                    }
-                    mediaPlayerThermal?.media = Media(libVLC, Uri.parse(urlThermal)).apply {
-                        setHWDecoderEnabled(true, false)
-                    }
-
-                    // Desvincula vistas previas para evitar superficies congeladas o cruzadas al cambiar de modo.
-                    mediaPlayerRgb?.detachViews()
-                    mediaPlayerThermal?.detachViews()
-
-                    when (position) {
-                        0 -> { // RGB Fullscreen: solo canal óptico visible
-                            frameRgb.visibility = View.VISIBLE
-                            frameThermal.visibility = View.GONE
-                            paramsRgb.weight = 1f
-                            paramsThermal.weight = 0f
-                            frameRgb.layoutParams = paramsRgb
-                            frameThermal.layoutParams = paramsThermal
+                when (position) {
+                    0 -> { // RGB Fullscreen
+                        frameRgb.visibility = View.VISIBLE
+                        frameThermal.visibility = View.GONE
+                        paramsRgb.weight = 1f
+                        paramsThermal.weight = 0f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        if (videoRgb != null) {
                             mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
-                            mediaPlayerRgb?.play()
-                            mediaPlayerThermal?.stop()
-                            android.util.Log.d(
-                                "StreamChannelDebug",
-                                "VIEW_MODE RGB Fullscreen -> mediaPlayerRgb(Ch2) URL: $urlRgb | mediaPlayerThermal STOPPED"
-                            )
-                            videoRgb?.post { videoRgb.requestLayout() }
                         }
-                        1 -> { // Thermal Fullscreen: solo canal térmico visible
-                            frameRgb.visibility = View.GONE
-                            frameThermal.visibility = View.VISIBLE
-                            paramsRgb.weight = 0f
-                            paramsThermal.weight = 1f
-                            frameRgb.layoutParams = paramsRgb
-                            frameThermal.layoutParams = paramsThermal
-                            mediaPlayerRgb?.stop()
+                        mediaPlayerRgb?.play()
+                        videoRgb?.post { videoRgb.requestLayout() }
+                    }
+                    1 -> { // Thermal Fullscreen
+                        frameRgb.visibility = View.GONE
+                        frameThermal.visibility = View.VISIBLE
+                        paramsRgb.weight = 0f
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        if (videoThermal != null) {
                             mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
-                            mediaPlayerThermal?.play()
-                            android.util.Log.d(
-                                "StreamChannelDebug",
-                                "VIEW_MODE Thermal Fullscreen -> mediaPlayerThermal(Ch1) URL: $urlThermal | mediaPlayerRgb STOPPED"
-                            )
-                            videoThermal?.post {
-                                videoThermal.requestLayout()
-                                frameThermal.requestLayout()
-                                findViewById<View>(R.id.videoContainer)?.requestLayout()
-                            }
                         }
-                        2 -> { // Dual Split: ambos canales visibles, lado a lado
-                            frameRgb.visibility = View.VISIBLE
-                            frameThermal.visibility = View.VISIBLE
-                            paramsRgb.weight = 1f
-                            paramsThermal.weight = 1f
-                            frameRgb.layoutParams = paramsRgb
-                            frameThermal.layoutParams = paramsThermal
-                            mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
-                            mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
-                            mediaPlayerRgb?.play()
-                            mediaPlayerThermal?.play()
-                            android.util.Log.d(
-                                "StreamChannelDebug",
-                                "VIEW_MODE Dual Split -> mediaPlayerRgb(Ch2) URL: $urlRgb | mediaPlayerThermal(Ch1) URL: $urlThermal"
-                            )
-                            videoRgb?.post { videoRgb.requestLayout() }
-                            videoThermal?.post { videoThermal.requestLayout() }
+                        mediaPlayerThermal?.play()
+                        videoThermal?.post {
+                            videoThermal.requestLayout()
+                            frameThermal.requestLayout()
+                            findViewById<View>(R.id.videoContainer)?.requestLayout()
                         }
                     }
-                    findViewById<View>(R.id.videoContainer)?.requestLayout()
-                } catch (e: Throwable) {
-                    android.util.Log.e("StreamChannelDebug", "Error en onItemSelected: ${e.message}", e)
+                    2 -> { // Dual Split
+                        frameRgb.visibility = View.VISIBLE
+                        frameThermal.visibility = View.VISIBLE
+                        paramsRgb.weight = 1f
+                        paramsThermal.weight = 1f
+                        frameRgb.layoutParams = paramsRgb
+                        frameThermal.layoutParams = paramsThermal
+                        if (videoRgb != null) mediaPlayerRgb?.attachViews(videoRgb, null, false, false)
+                        if (videoThermal != null) mediaPlayerThermal?.attachViews(videoThermal, null, false, false)
+                        mediaPlayerRgb?.play()
+                        mediaPlayerThermal?.play()
+                        videoRgb?.post { videoRgb.requestLayout() }
+                        videoThermal?.post { videoThermal.requestLayout() }
+                    }
                 }
+                findViewById<View>(R.id.videoContainer)?.requestLayout()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-
-        spinnerView.setSelection(0)
     }
 
     /**
@@ -444,157 +407,164 @@ class MainActivity : AppCompatActivity() {
         return spinnerView?.selectedItemPosition == 1 || spinnerView?.selectedItemPosition == 2
     }
 
+    /** Identificador de la consulta térmica en curso para descartar respuestas desactualizadas. */
+    private var thermalRequestId = 0L
+
+    /**
+     * Configura el listener táctil sobre el overlay térmico para medición puntual de temperatura.
+     *
+     * - En modo Thermal y Dual Split habilita la medición; en RGB la deshabilita.
+     * - Solo consulta en ACTION_UP (no en ACTION_DOWN) para evitar peticiones duplicadas.
+     * - Descarta toques fuera del área útil de video (márgenes negros).
+     * - Muestra "Consultando temperatura..." mientras la petición está en vuelo.
+     * - Utiliza un requestId creciente para que una respuesta antigua no sobrescriba un toque más reciente.
+     * - Respeta el switch HIDE DATA: si está activo, oculta el resultado y no consulta.
+     */
     @SuppressLint("ClickableViewAccessibility")
     private fun setupThermalTapListener() {
-        try {
-            val touchOverlay = findViewById<View>(R.id.thermalTouchOverlay) ?: return
-            val tvReading = findViewById<TextView>(R.id.tvThermalReading) ?: return
-            val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+        val touchOverlay = findViewById<View>(R.id.thermalTouchOverlay) ?: return
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading) ?: return
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
 
-            touchOverlay.setOnTouchListener { v, event ->
-                try {
-                    if (!isThermalModeActive()) {
-                        return@setOnTouchListener false
-                    }
-
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> true
-                        MotionEvent.ACTION_UP -> {
-                            if (switchHideData?.isChecked == true) {
-                                tvReading.visibility = View.GONE
-                                return@setOnTouchListener true
-                            }
-
-                            val point = mapViewTapToSensorPoint(
-                                touchX = event.x,
-                                touchY = event.y,
-                                viewWidth = v.width,
-                                viewHeight = v.height,
-                                sensorWidth = 640,
-                                sensorHeight = 512
-                            )
-
-                            android.util.Log.d(
-                                "ThermalTap",
-                                "Tap en visor térmico (${event.x}, ${event.y}) -> Mapeado a Sensor 640x512: (${point.x}, ${point.y})"
-                            )
-
-                            onThermalPointTapped(point.x, point.y, tvReading)
-                            v.performClick()
-                            true
-                        }
-                        else -> true
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("ThermalTap", "Error en touch listener: ${e.message}", e)
-                    return@setOnTouchListener false
-                }
+        touchOverlay.setOnTouchListener { v, event ->
+            if (!isThermalModeActive()) {
+                return@setOnTouchListener false
             }
-        } catch (e: Exception) {
-            android.util.Log.e("ThermalTap", "Error configurando touch listener: ${e.message}", e)
+
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    if (switchHideData?.isChecked == true) {
+                        tvReading.visibility = View.GONE
+                        return@setOnTouchListener true
+                    }
+
+                    val result = mapViewTapToSensorPoint(
+                        touchX = event.x,
+                        touchY = event.y,
+                        viewWidth = v.width,
+                        viewHeight = v.height,
+                        sensorWidth = 640,
+                        sensorHeight = 512
+                    )
+
+                    if (!result.insideImage || result.point == null) {
+                        tvReading.text = "Seleccione un punto dentro del área térmica"
+                        tvReading.visibility = View.VISIBLE
+                        hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+                        hideReadingRunnable = Runnable { tvReading.visibility = View.GONE }
+                        hideReadingRunnable?.let { tvReading.postDelayed(it, 4000L) }
+                        return@setOnTouchListener true
+                    }
+
+                    val point = result.point
+                    android.util.Log.d(
+                        "ThermalTap",
+                        "Tap en visor térmico (${event.x}, ${event.y}) -> Sensor 640x512: (${point.x}, ${point.y})"
+                    )
+
+                    tvReading.text = "Consultando temperatura..."
+                    tvReading.visibility = View.VISIBLE
+
+                    val currentRequestId = ++thermalRequestId
+                    onThermalPointTapped(point.x, point.y, tvReading, currentRequestId)
+                    v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    tvReading.visibility = View.GONE
+                    true
+                }
+                else -> true
+            }
         }
     }
 
     /**
      * Consulta la temperatura radiométrica del punto seleccionado en el sensor térmico y actualiza la UI.
      *
-     * Esta función se invoca tras un tap sobre la vista térmica (modo Thermal Fullscreen o Dual Split).
-     * Las coordenadas del toque ya fueron mapeadas al espacio del sensor (`0..639` en X, `0..511` en Y)
-     * por [mapViewTapToSensorPoint] antes de llegar aquí, por lo que no se ve afectada por márgenes,
-     * letterbox/pillarbox ni por si la vista RGB está visible en Dual Split.
-     *
      * Flujo de trabajo:
      * 1. Respeta el conmutador `switchHideData`: si está activo, oculta cualquier indicador y sale.
-     * 2. Cancela cualquier consulta térmica previa en vuelo para evitar condiciones de carrera y
-     *    mostrar únicamente el resultado del toque más reciente.
+     * 2. Cancela cualquier consulta térmica previa en vuelo para evitar condiciones de carrera.
      * 3. Consulta [PTZController.getSpotTemperature] con las coordenadas del sensor.
-     * 4. Si hay temperatura válida y min/max de la escena, calcula la **posición relativa** del punto
-     *    dentro del rango `minTemp..maxTemp` (ej. "45% del rango") y la muestra junto con Spot/Min/Max.
-     * 5. Si faltan min/max o el valor no es válido, muestra un mensaje claro sin inventar valores.
-     * 6. Oculta el indicador automáticamente tras 4 segundos.
+     * 4. Utiliza [requestId] para ignorar respuestas de toques obsoletos.
+     * 5. Si hay temperatura válida y min/max de la escena, calcula la posición relativa del punto
+     *    dentro del rango `minTemp..maxTemp` y la muestra junto con Spot/Min/Max.
+     * 6. Si faltan min/max o el valor no es válido, muestra un mensaje claro sin inventar valores.
+     * 7. Oculta el indicador automáticamente tras 4 segundos.
      *
      * @param sensorX Coordenada X en el sensor térmico (`0..639`).
      * @param sensorY Coordenada Y en el sensor térmico (`0..511`).
      * @param tvReading Componente TextView para mostrar el resultado térmico.
+     * @param requestId Identificador de la petición; se ignora si ya llegó una más reciente.
      */
     @SuppressLint("SetTextI18n")
-    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView) {
-        try {
-            val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView, requestId: Long) {
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+        if (switchHideData?.isChecked == true) {
+            tvReading.visibility = View.GONE
+            return
+        }
+
+        updatePtzCredentialsFromUi()
+
+        // Cancelar consulta térmica previa en vuelo para prevenir condiciones de carrera en UI
+        thermalJob?.cancel()
+        thermalJob = lifecycleScope.launch(Dispatchers.Main) {
+            val result = ptzController.getSpotTemperature(sensorX, sensorY)
+
+            // Ignorar si llegó una consulta más reciente mientras esta estaba en vuelo
+            if (requestId != thermalRequestId) {
+                return@launch
+            }
+
             if (switchHideData?.isChecked == true) {
                 tvReading.visibility = View.GONE
-                return
+                return@launch
             }
 
-            updatePtzCredentialsFromUi()
+            if (result.temperature != null && result.temperature.isFinite()) {
+                val tempC = result.temperature
+                val formattedTemp = String.format(Locale.getDefault(), "%.1f °C", tempC)
 
-            // Cancelar consulta térmica previa en vuelo para prevenir condiciones de carrera en UI
-            thermalJob?.cancel()
-            thermalJob = lifecycleScope.launch(Dispatchers.Main) {
-                try {
-                    val result = ptzController.getSpotTemperature(sensorX, sensorY)
+                val textToShow = if (result.minTemp != null && result.minTemp.isFinite() && result.maxTemp != null && result.maxTemp.isFinite()) {
+                    val minF = String.format(Locale.getDefault(), "%.1f °C", result.minTemp)
+                    val maxF = String.format(Locale.getDefault(), "%.1f °C", result.maxTemp)
 
-                    if (switchHideData?.isChecked == true) {
-                        tvReading.visibility = View.GONE
-                        return@launch
-                    }
-
-                    if (result.temperature != null && result.temperature.isFinite()) {
-                        val tempC = result.temperature
-                        val formattedTemp = String.format(Locale.getDefault(), "%.1f", tempC)
-
-                        val textToShow = if (result.minTemp != null && result.minTemp.isFinite() &&
-                            result.maxTemp != null && result.maxTemp.isFinite()) {
-
-                            val minTemp = result.minTemp!!
-                            val maxTemp = result.maxTemp!!
-                            val minF = String.format(Locale.getDefault(), "%.1f", minTemp)
-                            val maxF = String.format(Locale.getDefault(), "%.1f", maxTemp)
-
-                            // Calcular posición relativa del punto dentro del rango min..max
-                            val range = maxTemp - minTemp
-                            val relativePos = if (range > 0) {
-                                ((tempC - minTemp) / range * 100.0).coerceIn(0.0, 100.0)
-                            } else {
-                                50.0 // rango inválido/cero: punto en el centro por definición
-                            }
-                            val posF = String.format(Locale.getDefault(), "%.0f", relativePos)
-
-                            "Spot: ${formattedTemp}°C (${posF}% del rango)\n" +
-                                    "Min: ${minF}°C | Max: ${maxF}°C\n" +
-                                    "Sensor: ($sensorX, $sensorY)"
-                        } else {
-                            "${formattedTemp}°C\n" +
-                                    "Sensor: ($sensorX, $sensorY)\n" +
-                                    "Rango min/max: No disponible"
-                        }
-
-                        tvReading.text = textToShow
-                        tvReading.visibility = View.VISIBLE
+                    val minVal = result.minTemp!!
+                    val maxVal = result.maxTemp!!
+                    // Calcular posición relativa del punto dentro del rango min..max
+                    val range = maxVal - minVal
+                    val relativePos = if (range > 0) {
+                        ((tempC - minVal) / range * 100.0).coerceIn(0.0, 100.0)
                     } else {
-                        val errorMsg = if (result.errorMessage != null) result.errorMessage else "Temperatura: No disponible"
-                        tvReading.text = errorMsg + "\nSensor: ($sensorX, $sensorY)"
-                        tvReading.visibility = View.VISIBLE
+                        50.0 // rango inválido/cero: punto en el centro por definición
                     }
+                    val posF = String.format(Locale.getDefault(), "%.0f", relativePos)
 
-                    hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
-                    hideReadingRunnable = Runnable {
-                        tvReading.visibility = View.GONE
-                    }.also {
-                        tvReading.postDelayed(it, 4000L)
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("ThermalReading", "Error en corrutina de temperatura: ${e.message}", e)
-                    try {
-                        tvReading.text = "Error: ${e.message}"
-                        tvReading.visibility = View.VISIBLE
-                    } catch (e2: Exception) {
-                        android.util.Log.e("ThermalReading", "No se pudo actualizar TextView de temperatura: ${e2.message}", e2)
-                    }
+                    "Temperature: $formattedTemp\n" +
+                            "Range: $minF - $maxF (${posF}% del rango)\n" +
+                            "Point: ($sensorX, $sensorY)"
+                } else {
+                    "Temperature: $formattedTemp\n" +
+                            "Ponit: ($sensorX, $sensorY)\n" +
+                            "Range min/max: No disponible"
                 }
+
+                tvReading.text = textToShow
+                tvReading.visibility = View.VISIBLE
+            } else {
+                val errorMsg = if (result.errorMessage != null) result.errorMessage else "Temperature: error"
+                tvReading.text = errorMsg + "\nPoint: ($sensorX, $sensorY)"
+                tvReading.visibility = View.VISIBLE
             }
-        } catch (e: Exception) {
-            android.util.Log.e("ThermalReading", "Error configurando lectura de temperatura: ${e.message}", e)
+
+            hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+            hideReadingRunnable = Runnable {
+                tvReading.visibility = View.GONE
+            }.also {
+                tvReading.postDelayed(it, 4000L)
+            }
         }
     }
 
@@ -630,119 +600,76 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSwitches() {
-        try {
-            val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData) ?: return
-            val overlayCh1 = findViewById<LinearLayout>(R.id.overlayCh1)
-            val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
-            val tvReading = findViewById<TextView>(R.id.tvThermalReading)
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+        val overlayCh1 = findViewById<LinearLayout>(R.id.overlayCh1)
+        val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading)
 
-            switchHideData.setOnCheckedChangeListener { _, isChecked ->
-                try {
-                    if (isChecked) {
-                        thermalJob?.cancel()
-                        overlayCh1?.visibility = View.GONE
-                        overlayCh2?.visibility = View.GONE
-                        tvReading?.visibility = View.GONE
-                    } else {
-                        overlayCh1?.visibility = View.VISIBLE
-                        overlayCh2?.visibility = View.VISIBLE
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupSwitches", "Error en listener de switch: ${e.message}", e)
-                }
+        switchHideData?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) {
+                thermalJob?.cancel()
+                overlayCh1?.visibility = View.GONE
+                overlayCh2?.visibility = View.GONE
+                tvReading?.visibility = View.GONE
+            } else {
+                overlayCh1?.visibility = View.VISIBLE
+                overlayCh2?.visibility = View.VISIBLE
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SetupSwitches", "Error configurando switches: ${e.message}", e)
         }
     }
 
     private fun setupIpField() {
-        try {
-            val etIp = findViewById<EditText>(R.id.etIpVideo) ?: return
-            if (etIp.text.isEmpty() || etIp.text.toString() == "rtsp://192.168.1.108:554") {
-                etIp.setText("rtsp://admin:admin@192.168.1.108:554")
-            }
+        val etIp = findViewById<EditText>(R.id.etIpVideo)
+        if (etIp.text.isEmpty() || etIp.text.toString() == "rtsp://192.168.1.108:554") {
+            etIp.setText("rtsp://admin:admin@192.168.1.108:554")
+        }
 
-            etIp.setOnEditorActionListener { _, actionId, _ ->
-                try {
-                    if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_NULL) {
-                        updatePtzCredentialsFromUi()
-                        reloadStreams()
-                        true
-                    } else {
-                        false
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupIpField", "Error en editor action: ${e.message}", e)
-                    false
-                }
+        etIp.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_NULL) {
+                updatePtzCredentialsFromUi()
+                reloadStreams()
+                true
+            } else {
+                false
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SetupIpField", "Error configurando campo IP: ${e.message}", e)
         }
     }
 
     private fun setupTouchPad() {
-        try {
-            setupPtzButton(R.id.btnUp, "Up")
-            setupPtzButton(R.id.btnDown, "Down")
-            setupPtzButton(R.id.btnLeft, "Left")
-            setupPtzButton(R.id.btnRight, "Right")
+        setupPtzButton(R.id.btnUp, "Up")
+        setupPtzButton(R.id.btnDown, "Down")
+        setupPtzButton(R.id.btnLeft, "Left")
+        setupPtzButton(R.id.btnRight, "Right")
 
-            setupPtzButton(R.id.btnUpLeft, "LeftUp")
-            setupPtzButton(R.id.btnUpRight, "RightUp")
-            setupPtzButton(R.id.btnDownLeft, "LeftDown")
-            setupPtzButton(R.id.btnDownRight, "RightDown")
+        setupPtzButton(R.id.btnUpLeft, "LeftUp")
+        setupPtzButton(R.id.btnUpRight, "RightUp")
+        setupPtzButton(R.id.btnDownLeft, "LeftDown")
+        setupPtzButton(R.id.btnDownRight, "RightDown")
 
-            setupPtzButton(R.id.btnZoomIn, "ZoomTele")
-            setupPtzButton(R.id.btnZoomOut, "ZoomWide")
+        setupPtzButton(R.id.btnZoomIn, "ZoomTele")
+        setupPtzButton(R.id.btnZoomOut, "ZoomWide")
 
-            val btnStop = findViewById<Button>(R.id.btnStop)
-            btnStop?.setOnClickListener {
-                try {
-                    updatePtzCredentialsFromUi()
-                    ptzJob?.cancel()
-                    ptzJob = lifecycleScope.launch(Dispatchers.IO) {
-                        try {
-                            ptzController.stopMove("Up")
-                        } catch (e: Exception) {
-                            android.util.Log.e("SetupTouchPad", "Error en stopMove: ${e.message}", e)
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupTouchPad", "Error en btnStop click: ${e.message}", e)
-                }
+        findViewById<Button>(R.id.btnStop).setOnClickListener {
+            updatePtzCredentialsFromUi()
+            ptzJob?.cancel()
+            ptzJob = lifecycleScope.launch(Dispatchers.IO) {
+                ptzController.stopMove("Up")
             }
+        }
 
-            val btnTakeFoto = findViewById<Button>(R.id.btnTakeFoto)
-            btnTakeFoto?.setOnClickListener {
-                try {
-                    takeDualPhoto()
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupTouchPad", "Error en btnTakeFoto click: ${e.message}", e)
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("SetupTouchPad", "Error configurando touch pad: ${e.message}", e)
+        findViewById<Button>(R.id.btnTakeFoto).setOnClickListener {
+            takeDualPhoto()
         }
     }
 
     private fun setupRecordButton() {
-        try {
-            val btnRecord = findViewById<Button>(R.id.btnRecordVideo) ?: return
-            btnRecord.setOnClickListener {
-                try {
-                    if (!isRecording) {
-                        startRecording()
-                    } else {
-                        stopRecording()
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupRecordButton", "Error en click de record: ${e.message}", e)
-                }
+        val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
+        btnRecord.setOnClickListener {
+            if (!isRecording) {
+                startRecording()
+            } else {
+                stopRecording()
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SetupRecordButton", "Error configurando botón de grabación: ${e.message}", e)
         }
     }
 
@@ -804,52 +731,31 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupPtzButton(buttonId: Int, code: String) {
-        try {
-            val button = findViewById<Button>(buttonId) ?: return
-            button.setOnTouchListener { _, event ->
-                try {
-                    when (event.action) {
-                        MotionEvent.ACTION_DOWN -> {
-                            updatePtzCredentialsFromUi()
-                            ptzJob?.cancel()
-                            ptzJob = lifecycleScope.launch(Dispatchers.IO) {
-                                try {
-                                    val result = ptzController.startMove(code, 8)
-                                    if (result != "OK") {
-                                        withContext(Dispatchers.Main) {
-                                            try {
-                                                Toast.makeText(this@MainActivity, "PTZ: $result", Toast.LENGTH_SHORT).show()
-                                            } catch (e2: Exception) {
-                                                android.util.Log.e("SetupPtzButton", "Error mostrando toast PTZ: ${e2.message}", e2)
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-                                    android.util.Log.e("SetupPtzButton", "Error en startMove ($code): ${e.message}", e)
-                                }
+        val button = findViewById<Button>(buttonId) ?: return
+        button.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    updatePtzCredentialsFromUi()
+                    ptzJob?.cancel()
+                    ptzJob = lifecycleScope.launch(Dispatchers.IO) {
+                        val result = ptzController.startMove(code, 8)
+                        if (result != "OK") {
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@MainActivity, "PTZ: $result", Toast.LENGTH_SHORT).show()
                             }
-                            true
                         }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            ptzJob?.cancel()
-                            ptzJob = lifecycleScope.launch(Dispatchers.IO) {
-                                try {
-                                    ptzController.stopMove(code)
-                                } catch (e: Exception) {
-                                    android.util.Log.e("SetupPtzButton", "Error en stopMove ($code): ${e.message}", e)
-                                }
-                            }
-                            true
-                        }
-                        else -> false
                     }
-                } catch (e: Exception) {
-                    android.util.Log.e("SetupPtzButton", "Error en onTouchListener ($code): ${e.message}", e)
-                    false
+                    true
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    ptzJob?.cancel()
+                    ptzJob = lifecycleScope.launch(Dispatchers.IO) {
+                        ptzController.stopMove(code)
+                    }
+                    true
+                }
+                else -> false
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SetupPtzButton", "Error configurando botón PTZ ($code): ${e.message}", e)
         }
     }
 
@@ -872,125 +778,76 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getStreamUrl(channel: Int): String {
-        val input = findViewById<EditText>(R.id.etIpVideo).text.toString().trim()
-        if (input.isEmpty()) {
-            return "rtsp://admin:admin@192.168.1.108:554/cam/realmonitor?channel=$channel&subtype=0"
-        }
-
-        if (input.contains("channel=")) {
-            return input.replace(Regex("channel=\\d+"), "channel=$channel")
-        }
-
-        var clean = input
-        if (!clean.startsWith("rtsp://") && !clean.startsWith("http://")) {
-            clean = "rtsp://$clean"
-        }
-
-        val scheme = clean.substringBefore("://")
-        val rest = clean.substringAfter("://")
-        val hostAndPort = rest.substringBefore("/")
-
-        val host = hostAndPort.substringBefore(":")
-        val port = if (hostAndPort.contains(":")) hostAndPort.substringAfter(":") else "554"
-
-        return "$scheme://$host:$port/cam/realmonitor?channel=$channel&subtype=0"
+        val input = findViewById<EditText>(R.id.etIpVideo)?.text?.toString() ?: ""
+        return buildCameraStreamUrl(input, channel)
     }
 
     private fun reloadStreams() {
-        try {
-            if (!isLibVlcInitialized) {
-                android.util.Log.e("ReloadStreams", "LibVLC no inicializado, omitiendo recarga de streams")
-                return
-            }
+        val urlOptical = getStreamUrl(1) // Channel 1 = Optical / RGB
+        val urlThermal = getStreamUrl(2) // Channel 2 = Thermal
 
-            val urlOptical = getStreamUrl(2) // Channel 2 = Optical / RGB
-            val urlThermal = getStreamUrl(1) // Channel 1 = Thermal
+        android.util.Log.d("StreamChannelDebug", "RELOAD -> RGB MediaPlayer (Ch 1) URL: $urlOptical")
+        android.util.Log.d("StreamChannelDebug", "RELOAD -> Thermal MediaPlayer (Ch 2) URL: $urlThermal")
 
-            android.util.Log.d("StreamChannelDebug", "RELOAD -> RGB MediaPlayer (Ch 2) URL: $urlOptical")
-            android.util.Log.d("StreamChannelDebug", "RELOAD -> Thermal MediaPlayer (Ch 1) URL: $urlThermal")
-
-            mediaPlayerRgb?.media = Media(libVLC, Uri.parse(urlOptical)).apply {
-                setHWDecoderEnabled(true, false)
-            }
-            mediaPlayerRgb?.play()
-
-            mediaPlayerThermal?.media = Media(libVLC, Uri.parse(urlThermal)).apply {
-                setHWDecoderEnabled(true, false)
-            }
-            mediaPlayerThermal?.play()
-
-            Toast.makeText(this, "Reconnecting RTSP streams...", Toast.LENGTH_SHORT).show()
-        } catch (e: Throwable) {
-            android.util.Log.e("ReloadStreams", "Error recargando streams: ${e.message}", e)
-            Toast.makeText(this, "Error recargando streams: ${e.message}", Toast.LENGTH_SHORT).show()
+        mediaPlayerRgb?.media = Media(libVLC, Uri.parse(urlOptical)).apply {
+            setHWDecoderEnabled(true, false)
         }
+        mediaPlayerRgb?.play()
+
+        mediaPlayerThermal?.media = Media(libVLC, Uri.parse(urlThermal)).apply {
+            setHWDecoderEnabled(true, false)
+        }
+        mediaPlayerThermal?.play()
+
+        Toast.makeText(this, "Reconnecting RTSP streams...", Toast.LENGTH_SHORT).show()
     }
 
     private fun takeDualPhoto() {
-        try {
-            updatePtzCredentialsFromUi()
-            lifecycleScope.launch(Dispatchers.IO) {
-                try {
-                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        updatePtzCredentialsFromUi()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
 
-                    val bytesRgb = ptzController.takeSnapshot(2)
-                    var bitmapRgb: Bitmap? = null
-                    if (bytesRgb == null) {
-                        withContext(Dispatchers.Main) {
-                            val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
-                            bitmapRgb = captureViewBitmap(layoutRgb)
-                        }
-                    }
-                    val savedRgb = saveToGallery(bytesRgb, bitmapRgb, "PTZ_RGB_$timestamp.jpg")
-
-                    val bytesThermal = ptzController.takeSnapshot(1)
-                    var bitmapThermal: Bitmap? = null
-                    if (bytesThermal == null) {
-                        withContext(Dispatchers.Main) {
-                            val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
-                            bitmapThermal = captureViewBitmap(layoutThermal)
-                        }
-                    }
-                    val savedThermal = saveToGallery(bytesThermal, bitmapThermal, "PTZ_Thermal_$timestamp.jpg")
-
-                    withContext(Dispatchers.Main) {
-                        try {
-                            if (savedRgb && savedThermal) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "📷 Photos saved",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else if (savedRgb || savedThermal) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "📷 Photo saved",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "⚠️ Error saving screenshots",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        } catch (e: Exception) {
-                            android.util.Log.e("TakeDualPhoto", "Error mostrando toast de fotos: ${e.message}", e)
-                        }
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e("TakeDualPhoto", "Error tomando fotos: ${e.message}", e)
-                    withContext(Dispatchers.Main) {
-                        try {
-                            Toast.makeText(this@MainActivity, "Error tomando fotos: ${e.message}", Toast.LENGTH_SHORT).show()
-                        } catch (e2: Exception) {
-                            android.util.Log.e("TakeDualPhoto", "No se pudo mostrar toast: ${e2.message}", e2)
-                        }
-                    }
+            val bytesRgb = ptzController.takeSnapshot(1)
+            var bitmapRgb: Bitmap? = null
+            if (bytesRgb == null) {
+                withContext(Dispatchers.Main) {
+                    val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
+                    bitmapRgb = captureViewBitmap(layoutRgb)
                 }
             }
-        } catch (e: Exception) {
-            android.util.Log.e("TakeDualPhoto", "Error configurando toma de fotos: ${e.message}", e)
+            val savedRgb = saveToGallery(bytesRgb, bitmapRgb, "PTZ_RGB_$timestamp.jpg")
+
+            val bytesThermal = ptzController.takeSnapshot(2)
+            var bitmapThermal: Bitmap? = null
+            if (bytesThermal == null) {
+                withContext(Dispatchers.Main) {
+                    val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
+                    bitmapThermal = captureViewBitmap(layoutThermal)
+                }
+            }
+            val savedThermal = saveToGallery(bytesThermal, bitmapThermal, "PTZ_Thermal_$timestamp.jpg")
+
+            withContext(Dispatchers.Main) {
+                if (savedRgb && savedThermal) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "📷 Photos saved",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else if (savedRgb || savedThermal) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "📷 Photo saved",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "⚠️ Error saving screenshots",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
     }
 
@@ -1012,7 +869,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveToGallery(
+    private suspend fun saveToGallery(
         bytes: ByteArray?,
         bitmap: Bitmap?,
         filename: String
@@ -1023,8 +880,10 @@ class MainActivity : AppCompatActivity() {
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (decoded != null) addGeniaWatermark(decoded) else null
         } else {
-            val view = findViewById<View>(R.id.videoContainer)
-            val fallback = getFallbackBitmap(view)
+            val fallback = withContext(Dispatchers.Main) {
+                val view = findViewById<View>(R.id.videoContainer)
+                getFallbackBitmap(view)
+            }
             addGeniaWatermark(fallback)
         }
 
@@ -1146,15 +1005,13 @@ class MainActivity : AppCompatActivity() {
                 add("--rtsp-tcp")
             }
 
-            android.util.Log.d("AppStartup", "INIT -> Creando instancia LibVLC...")
             libVLC = LibVLC(this, options)
-            android.util.Log.d("AppStartup", "INIT -> LibVLC instanciada correctamente")
 
-            val urlOptical = getStreamUrl(2) // Channel 2 = Optical / RGB
-            val urlThermal = getStreamUrl(1) // Channel 1 = Thermal
+            val urlOptical = getStreamUrl(1) // Channel 1 = Optical / RGB
+            val urlThermal = getStreamUrl(2) // Channel 2 = Thermal
 
-            android.util.Log.d("StreamChannelDebug", "INIT -> RGB MediaPlayer (Ch 2) URL: $urlOptical")
-            android.util.Log.d("StreamChannelDebug", "INIT -> Thermal MediaPlayer (Ch 1) URL: $urlThermal")
+            android.util.Log.d("StreamChannelDebug", "INIT -> RGB MediaPlayer (Ch 1) URL: $urlOptical")
+            android.util.Log.d("StreamChannelDebug", "INIT -> Thermal MediaPlayer (Ch 2) URL: $urlThermal")
 
             val layoutRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
             if (layoutRgb != null) {
@@ -1165,9 +1022,6 @@ class MainActivity : AppCompatActivity() {
                     }
                     play()
                 }
-                android.util.Log.d("StreamChannelDebug", "INIT -> mediaPlayerRgb creado y reproduciendo")
-            } else {
-                android.util.Log.e("StreamChannelDebug", "INIT -> No se encontró la vista videoRgb (R.id.videoRgb)")
             }
 
             val layoutThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
@@ -1179,19 +1033,16 @@ class MainActivity : AppCompatActivity() {
                     }
                     play()
                 }
-                android.util.Log.d("StreamChannelDebug", "INIT -> mediaPlayerThermal creado y reproduciendo")
-            } else {
-                android.util.Log.e("StreamChannelDebug", "INIT -> No se encontró la vista videoThermal (R.id.videoThermal)")
             }
-
-            // Solo se marca como inicializado si todo terminó sin lanzar
-            isLibVlcInitialized = true
-            android.util.Log.d("AppStartup", "INIT -> LibVLC completamente inicializado")
         } catch (e: Throwable) {
-            isLibVlcInitialized = false
-            android.util.Log.e("AppStartup", "INIT -> Error inicializando LibVLC: ${e.message}", e)
-            Toast.makeText(this, "Error inicializando LibVLC: ${e.message}", Toast.LENGTH_LONG).show()
+            android.util.Log.e("MainActivity", "Error al inicializar LibVLC", e)
+            Toast.makeText(this, "Error al inicializar reproductor de video", Toast.LENGTH_LONG).show()
         }
+    }
+
+    companion object {
+        /** Intervalo mínimo entre envíos de comandos PTZ (ms) para evitar inundar la red. */
+        private const val joystickMinSendIntervalMs = 200L
     }
 
     override fun onDestroy() {
@@ -1199,11 +1050,11 @@ class MainActivity : AppCompatActivity() {
         try {
             mediaPlayerRgb?.release()
             mediaPlayerThermal?.release()
-            if (isLibVlcInitialized) {
+            if (::libVLC.isInitialized) {
                 libVLC.release()
             }
         } catch (e: Throwable) {
-            android.util.Log.e("AppStartup", "onDestroy -> Error liberando recursos: ${e.message}", e)
+            e.printStackTrace()
         }
     }
 }

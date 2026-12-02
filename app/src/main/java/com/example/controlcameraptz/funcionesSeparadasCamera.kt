@@ -50,11 +50,16 @@ fun buildCameraStreamUrl(
 
     val scheme = clean.substringBefore("://")
     val rest = clean.substringAfter("://")
-    val hostAndPort = rest.substringBefore("/")
-    val host = hostAndPort.substringBefore(":")
-    val port = if (hostAndPort.contains(":")) hostAndPort.substringAfter(":") else "554"
+    val pathAndQuery = if (rest.contains("/")) "/" + rest.substringAfter("/") else "/cam/realmonitor"
+    val hostPortUser = rest.substringBefore("/")
 
-    return "$scheme://$host:$port/cam/realmonitor?channel=$channel&subtype=$subtype"
+    val query = if (pathAndQuery.contains("?")) {
+        "$pathAndQuery&channel=$channel&subtype=$subtype"
+    } else {
+        "$pathAndQuery?channel=$channel&subtype=$subtype"
+    }
+
+    return "$scheme://$hostPortUser$query"
 }
 
 /**
@@ -66,10 +71,25 @@ fun buildCameraStreamUrl(
 data class SensorPoint(val x: Int, val y: Int)
 
 /**
+ * Resultado de la conversión de una coordenada táctil a coordenadas del sensor térmico.
+ *
+ * @property point Coordenadas normalizadas del sensor si el toque cae dentro de la imagen útil.
+ * @property insideImage `true` si el toque está dentro del área de video (sin contar márgenes negros).
+ */
+data class SensorTapResult(
+    val point: SensorPoint?,
+    val insideImage: Boolean
+)
+
+/**
  * Convierte una coordenada táctil de pantalla al espacio nativo del sensor térmico `640x512`.
  *
  * Compensa bandas negras (letterbox o pillarbox) cuando la relación de aspecto de la vista
  * no coincide con la del sensor (`640 / 512 = 1.25`).
+ *
+ * Si el toque cae en un margen negro (fuera del rectángulo de video visible), devuelve
+ * [SensorTapResult] con [insideImage] = `false` y [point] = `null`, para que el llamador
+ * pueda descartar el toque sin consultar la cámara.
  *
  * @param touchX Posición horizontal del toque en píxeles dentro de la vista.
  * @param touchY Posición vertical del toque en píxeles dentro de la vista.
@@ -77,7 +97,7 @@ data class SensorPoint(val x: Int, val y: Int)
  * @param viewHeight Alto actual de la vista en píxeles.
  * @param sensorWidth Ancho nativo del sensor térmico (por defecto `640`).
  * @param sensorHeight Alto nativo del sensor térmico (por defecto `512`).
- * @return [SensorPoint] acotado dentro de los límites válidos del sensor.
+ * @return [SensorTapResult] con las coordenadas del sensor y si el toque está dentro de la imagen útil.
  */
 fun mapViewTapToSensorPoint(
     touchX: Float,
@@ -86,7 +106,7 @@ fun mapViewTapToSensorPoint(
     viewHeight: Int,
     sensorWidth: Int = 640,
     sensorHeight: Int = 512
-): SensorPoint {
+): SensorTapResult {
     val safeW = viewWidth.coerceAtLeast(1).toFloat()
     val safeH = viewHeight.coerceAtLeast(1).toFloat()
     val sensorAspect = sensorWidth.toFloat() / sensorHeight.toFloat()
@@ -94,29 +114,42 @@ fun mapViewTapToSensorPoint(
 
     val normX: Float
     val normY: Float
+    val insideImage: Boolean
 
     when {
         viewAspect > sensorAspect -> {
+            // Letterbox: márgenes horizontales, video centrado verticalmente.
             val actualWidth = safeH * sensorAspect
             val offsetX = (safeW - actualWidth) / 2f
+            insideImage = touchX >= offsetX && touchX <= offsetX + actualWidth &&
+                          touchY >= 0f && touchY <= safeH
             normX = ((touchX - offsetX) / actualWidth).coerceIn(0f, 1f)
             normY = (touchY / safeH).coerceIn(0f, 1f)
         }
         viewAspect < sensorAspect -> {
+            // Pillarbox: márgenes verticales, video centrado horizontalmente.
             val actualHeight = safeW / sensorAspect
             val offsetY = (safeH - actualHeight) / 2f
+            insideImage = touchX >= 0f && touchX <= safeW &&
+                          touchY >= offsetY && touchY <= offsetY + actualHeight
             normX = (touchX / safeW).coerceIn(0f, 1f)
             normY = ((touchY - offsetY) / actualHeight).coerceIn(0f, 1f)
         }
         else -> {
+            insideImage = touchX >= 0f && touchX <= safeW &&
+                          touchY >= 0f && touchY <= safeH
             normX = (touchX / safeW).coerceIn(0f, 1f)
             normY = (touchY / safeH).coerceIn(0f, 1f)
         }
     }
 
+    if (!insideImage) {
+        return SensorTapResult(null, false)
+    }
+
     val x = (normX * sensorWidth).toInt().coerceIn(0, sensorWidth - 1)
     val y = (normY * sensorHeight).toInt().coerceIn(0, sensorHeight - 1)
-    return SensorPoint(x, y)
+    return SensorTapResult(SensorPoint(x, y), true)
 }
 
 /**
