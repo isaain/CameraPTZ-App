@@ -356,20 +356,20 @@ class MainActivity : AppCompatActivity() {
                     }
                     val posF = String.format(Locale.getDefault(), "%.0f", relativePos)
 
-                    "Temperatura: $formattedTemp\n" +
-                            "Rango: $minF - $maxF (${posF}% del rango)\n" +
-                            "Punto: ($sensorX, $sensorY)"
+                    "Temperature: $formattedTemp\n" +
+                            "Range: $minF - $maxF (${posF}% del rango)\n" +
+                            "Point: ($sensorX, $sensorY)"
                 } else {
-                    "Temperatura: $formattedTemp\n" +
-                            "Punto: ($sensorX, $sensorY)\n" +
-                            "Rango min/max: No disponible"
+                    "Temperature: $formattedTemp\n" +
+                            "Ponit: ($sensorX, $sensorY)\n" +
+                            "Range min/max: No disponible"
                 }
 
                 tvReading.text = textToShow
                 tvReading.visibility = View.VISIBLE
             } else {
-                val errorMsg = if (result.errorMessage != null) result.errorMessage else "Temperatura: No disponible"
-                tvReading.text = errorMsg + "\nPunto: ($sensorX, $sensorY)"
+                val errorMsg = if (result.errorMessage != null) result.errorMessage else "Temperature: error"
+                tvReading.text = errorMsg + "\nPoint: ($sensorX, $sensorY)"
                 tvReading.visibility = View.VISIBLE
             }
 
