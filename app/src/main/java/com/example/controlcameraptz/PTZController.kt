@@ -12,10 +12,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Authenticator
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
@@ -225,98 +230,226 @@ class PTZController(
     }
 
     /**
-     * Valida si un valor de temperatura puntual devuelto por la cámara es numéricamente válido,
-     * finito y coherente dentro del rango de medición físico admisible (`-40.0°C .. 550.0°C`).
-     *
-     * @param temp Valor numérico de temperatura a validar.
-     * @param minTemp Límite mínimo opcional de temperatura reportado por la escena.
-     * @param maxTemp Límite máximo opcional de temperatura reportado por la escena.
-     * @return `true` si el valor es numéricamente válido y coherente; `false` en caso contrario.
+     * Valida que la temperatura puntual en °C sea finita y esté en el rango físico del sensor.
      */
-    private fun isValidThermalTemperature(
-        temp: Double?,
-        minTemp: Double?,
-        maxTemp: Double?
-    ): Boolean {
+    private fun isValidThermalTemperature(temp: Double?): Boolean {
         if (temp == null || !temp.isFinite()) return false
-        val minPhysical = -40.0
-        val maxPhysical = 550.0
-        if (temp !in minPhysical..maxPhysical) return false
-        if (minTemp != null && maxTemp != null && minTemp <= maxTemp) {
-            val margin = 10.0
-            if (temp !in (minTemp - margin)..(maxTemp + margin)) return false
-        }
-        return true
+        return temp in -40.0..550.0
     }
 
     /**
-     * Consulta la temperatura puntual en las coordenadas del sensor térmico ([sensorX], [sensorY]).
+     * Consulta la temperatura puntual de un píxel térmico usando RadiometryManager.
+     * Solo devuelve °C cuando la configuración de la cámara confirma Centigrade o Fahrenheit.
+     * El endpoint de punto documenta TemperAver; no devuelve min/max de escena.
      *
-     * ### Diagnóstico de Endpoints y Logs:
-     * * Registra de forma detallada en Logcat (`ThermalReading`) la URL probada, el código HTTP de respuesta
-     *   y el cuerpo de respuesta crudo para identificar la estructura exacta soportada por la cámara.
-     *
-     * @param sensorX Coordenada horizontal en el sensor (`0..639`).
-     * @param sensorY Coordenada vertical en el sensor (`0..511`).
-     * @return [ThermalReadingResult] con el valor numérico en Celsius, min/max detectados o mensaje de error.
+     * @param sensorX Coordenada horizontal del sensor (0..639).
+     * @param sensorY Coordenada vertical del sensor (0..511).
      */
-    suspend fun getSpotTemperature(sensorX: Int, sensorY: Int): ThermalReadingResult {
-        return withContext(Dispatchers.IO) {
+    suspend fun getSpotTemperature(sensorX: Int, sensorY: Int): ThermalReadingResult =
+        withContext(Dispatchers.IO) {
             val clampedX = sensorX.coerceIn(0, 639)
             val clampedY = sensorY.coerceIn(0, 511)
-            val ip = getCleanIp()
+            val apiX = (clampedX * (THERMAL_API_COORDINATE_MAX.toDouble() / 639.0)).toInt()
+            val apiY = (clampedY * (THERMAL_API_COORDINATE_MAX.toDouble() / 511.0)).toInt()
 
-            val urls = listOf(
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&point=$clampedX,$clampedY",
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=1&point=$clampedX,$clampedY",
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=2&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/thermal.cgi?action=getTemp&channel=1&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&channel=2&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/radiometry.cgi?action=getPointTemp&channel=1&x=$clampedX&y=$clampedY",
-                "http://$ip/cgi-bin/thermalMatrix.cgi?action=getTemp&point=$clampedX,$clampedY",
-                "http://$ip/cgi-bin/devicemanager.cgi?action=getSpotTemp&x=$clampedX&y=$clampedY"
+            Log.d(
+                THERMAL_LOG_TAG,
+                "coords controller=(" + sensorX + "," + sensorY + ") clamped=(" +
+                    clampedX + "," + clampedY + ") apiScale=(" + apiX + "," + apiY +
+                    ") channel=" + THERMAL_VIDEO_CHANNEL
             )
 
-            for (url in urls) {
-                try {
-                    val request = Request.Builder().url(url).build()
-                    client.newCall(request).execute().use { response ->
-                        val code = response.code
-                        val bodyStr = response.body?.string() ?: ""
-                        val truncatedBody = if (bodyStr.length > 500) bodyStr.substring(0, 500) else bodyStr
-
-                        Log.d("ThermalReading", "DIAGNOSTIC -> URL: $url | HTTP Code: $code | Raw Response: $truncatedBody")
-
-                        if (response.isSuccessful && bodyStr.isNotBlank()) {
-                            val tempMatch = Regex("(?:temp(?:erature)?|spotTemp|value|Celsius|t)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
-                            val minMatch = Regex("(?:min(?:Temp)?)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
-                            val maxMatch = Regex("(?:max(?:Temp)?)=([+-]?[0-9.]+)", RegexOption.IGNORE_CASE).find(bodyStr)
-
-                            val rawTemp = tempMatch?.groupValues?.get(1)?.toDoubleOrNull()
-                                ?: bodyStr.trim().toDoubleOrNull()
-                            val min = minMatch?.groupValues?.get(1)?.toDoubleOrNull()
-                            val max = maxMatch?.groupValues?.get(1)?.toDoubleOrNull()
-
-                            val isValid = isValidThermalTemperature(rawTemp, min, max)
-
-                            Log.d("ThermalReading", "PARSE RESULT -> Temp: $rawTemp | Min: $min | Max: $max | Valid: $isValid")
-
-                            if (isValid && rawTemp != null) {
-                                return@withContext ThermalReadingResult(rawTemp, min, max, null)
-                            }
-                        } else {
-                            Log.w("ThermalReading", "HTTP Error/Empty -> URL: $url | Code: $code")
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e("ThermalReading", "Exception calling URL: $url | Error: ${e.message}")
+            val unitResponse = try {
+                executeThermalGet(
+                    endpoint = "/cgi-bin/configManager.cgi",
+                    query = linkedMapOf("action" to "getConfig", "name" to "HeatImagingThermometry")
+                )
+            } catch (e: Exception) {
+                Log.e(THERMAL_LOG_TAG, "Unit config communication error: " + describeCommunicationFailure(e))
+                null
+            }
+            val unit = unitResponse?.takeIf { it.code in 200..299 }?.let { response ->
+                parseThermalUnit(response.body).also { parsed ->
+                    Log.d(THERMAL_LOG_TAG, "unit parse result=" + (parsed ?: "unrecognized"))
                 }
             }
 
-            Log.w("ThermalReading", "Ningún endpoint devolvió lectura radiométrica válida para ($clampedX, $clampedY)")
-            ThermalReadingResult(null, null, null, "Temperatura: No disponible")
+            val pointResponse = try {
+                executeThermalGet(
+                    endpoint = "/cgi-bin/RadiometryManager.cgi",
+                    query = linkedMapOf(
+                        "action" to "getRandomPointTemper",
+                        "channel" to THERMAL_VIDEO_CHANNEL.toString(),
+                        "coordinate[0]" to apiX.toString(),
+                        "coordinate[1]" to apiY.toString()
+                    )
+                )
+            } catch (e: Exception) {
+                val cause = describeCommunicationFailure(e)
+                Log.e(THERMAL_LOG_TAG, "point request communication failure: " + cause)
+                return@withContext ThermalReadingResult(null, null, null, "No se pudo comunicar con la cámara: " + cause)
+            }
+
+            if (pointResponse.code !in 200..299) {
+                val message = when (pointResponse.code) {
+                    401, 403 -> "La cámara rechazó la autenticación HTTP (" + pointResponse.code + ")."
+                    404 -> "La cámara no expone RadiometryManager.cgi (HTTP 404); puede no admitir medición puntual."
+                    else -> "La consulta radiométrica respondió HTTP " + pointResponse.code + "."
+                }
+                Log.e(THERMAL_LOG_TAG, "point request failed: HTTP " + pointResponse.code)
+                return@withContext ThermalReadingResult(null, null, null, message)
+            }
+
+            val pointType = parseDahuaPointType(pointResponse.body)
+            val rawTemperature = parseDahuaPointTemperature(pointResponse.body)
+            Log.d(
+                THERMAL_LOG_TAG,
+                "point parse format=key-value type=" + (pointType ?: "missing/any") +
+                    " rawTemperature=" + (rawTemperature?.toString() ?: "missing") +
+                    " unit=" + (unit?.toString() ?: "unconfirmed")
+            )
+
+            if (rawTemperature == null) {
+                val snippet = formatResponseSnippetForError(pointResponse.body, maxLen = 120)
+                val reason = if (pointResponse.body.isBlank()) {
+                    "La cámara respondió HTTP 200 sin contenido."
+                } else {
+                    "HTTP 200 sin temperatura reconocible. Resp: $snippet"
+                }
+                Log.e(THERMAL_LOG_TAG, "parse failure: " + reason)
+                return@withContext ThermalReadingResult(null, null, null, reason)
+            }
+
+            val confirmedUnit = unit ?: run {
+                Log.w(THERMAL_LOG_TAG, "TemperatureUnit no fue informado explícitamente por configManager; se asume CENTIGRADE")
+                ThermalTemperatureUnit.CENTIGRADE
+            }
+
+            val temperatureC = when (confirmedUnit) {
+                ThermalTemperatureUnit.CENTIGRADE -> rawTemperature
+                ThermalTemperatureUnit.FAHRENHEIT -> (rawTemperature - 32.0) * 5.0 / 9.0
+            }
+            if (!isValidThermalTemperature(temperatureC)) {
+                val snippet = formatResponseSnippetForError(pointResponse.body, maxLen = 120)
+                val reason = "Temperatura recibida ($rawTemperature) fuera del rango físico esperado (-40..550 °C). Resp: $snippet"
+                Log.e(THERMAL_LOG_TAG, "parse validation failure: raw=" + rawTemperature + " unit=" + confirmedUnit + " celsius=" + temperatureC)
+                return@withContext ThermalReadingResult(null, null, null, reason)
+            }
+
+            Log.i(
+                THERMAL_LOG_TAG,
+                "temperature result=" + String.format(java.util.Locale.US, "%.2f", temperatureC) + " °C sourceUnit=" + confirmedUnit
+            )
+            ThermalReadingResult(temperatureC, null, null, null)
         }
+
+    private enum class ThermalTemperatureUnit {
+        CENTIGRADE,
+        FAHRENHEIT
+    }
+
+    private data class ThermalHttpResponse(val code: Int, val body: String)
+
+    private fun executeThermalGet(endpoint: String, query: Map<String, String>): ThermalHttpResponse {
+        val urlBuilder = HttpUrl.Builder()
+            .scheme("http")
+            .host(getCleanIp())
+            .addPathSegments(endpoint.trimStart('/'))
+        query.forEach { (name, value) -> urlBuilder.addQueryParameter(name, value) }
+
+        val request = Request.Builder().url(urlBuilder.build()).get().build()
+        val queryForLog = query.entries.joinToString(" ") { entry -> entry.key + "=" + entry.value }
+        Log.d(THERMAL_LOG_TAG, "request method=GET endpoint=" + endpoint + " query=" + queryForLog)
+
+        return client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            Log.d(THERMAL_LOG_TAG, "response endpoint=" + endpoint + " http=" + response.code)
+            Log.d(THERMAL_LOG_TAG, "response body=" + sanitizeThermalDiagnosticBody(body))
+            ThermalHttpResponse(response.code, body)
+        }
+    }
+
+    private fun parseThermalUnit(body: String): ThermalTemperatureUnit? {
+        val match = Regex(
+            """(?im)(?:^|[\s;,{}"'])(?:table\.)?(?:TemperatureUnit|TempUnit|Unit)\s*[:=]\s*["']?(Centigrade|Celsius|Fahrenheit|C|F)\b"""
+        ).find(body) ?: return null
+        return when (match.groupValues[1].lowercase()) {
+            "centigrade", "celsius", "c" -> ThermalTemperatureUnit.CENTIGRADE
+            "fahrenheit", "f" -> ThermalTemperatureUnit.FAHRENHEIT
+            else -> null
+        }
+    }
+
+    private fun parseDahuaPointType(body: String): String? {
+        if (body.isBlank()) return null
+        val regex = Regex(
+            """(?i)(?:^|[\s;,{}"'])(?:table\.)?TempInfo(?:\s*\[\s*\d+\])?\.(?:Type|type)\s*[:=]\s*["']?([A-Za-z0-9_]+)"""
+        )
+        return regex.find(body)?.groupValues?.get(1)
+    }
+
+    private fun parseDahuaPointTemperature(body: String): Double? {
+        if (body.isBlank()) return null
+
+        // 1. TempInfo keys: TempInfo.TemperAver, TempInfo[0].Temper, TempInfo.SpotTemperature, etc.
+        val tempInfoRegex = Regex(
+            """(?i)(?:^|[\s;,{}"'])(?:table\.)?TempInfo(?:\s*\[\s*\d+\])?\.(?:TemperAver|SpotTemperature|Temper|Temperature|TemperMax|TemperMin|temp|spot_temp|point_temp|value|val)\s*[:=]\s*["']?([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"""
+        )
+        tempInfoRegex.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+
+        // 2. Direct keys: TemperAver, SpotTemperature, Temper, Temperature, TemperMax, TemperMin, temp, etc.
+        val directKeyRegex = Regex(
+            """(?i)(?:^|[\s;,{}"'])(?:TemperAver|SpotTemperature|Temper|Temperature|TemperMax|TemperMin|spot_temp|point_temp)\s*[:=]\s*["']?([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"""
+        )
+        directKeyRegex.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+
+        // 3. JSON or key-value style with quotes/colon: "temperature": 36.5, "temp": 36.5, etc.
+        val jsonKeyRegex = Regex(
+            """(?i)["']?(?:TempInfo(?:\s*\[\s*\d+\])?\.)?(?:TemperAver|SpotTemperature|Temper|Temperature|TemperMax|TemperMin|spot_temp|point_temp|temp)["']?\s*[:=]\s*["']?([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"""
+        )
+        jsonKeyRegex.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+
+        // 4. Broad fallback: any key containing "temp" followed by = or : and a number
+        val genericTempRegex = Regex(
+            """(?i)(?:^|[\s;,{}"'])[^=:\s"'{}]*temp(?:erature|er|aver|max|min|spot)?[^=:\s"'{}]*\s*[:=]\s*["']?([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)"""
+        )
+        genericTempRegex.find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { return it }
+
+        return null
+    }
+
+    private fun formatResponseSnippetForError(body: String, maxLen: Int = 120): String {
+        if (body.isBlank()) return "(vacío)"
+        val cleaned = body.replace("\r", "")
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("; ")
+        val sanitized = sanitizeThermalDiagnosticBody(cleaned)
+        return if (sanitized.length > maxLen) {
+            sanitized.take(maxLen) + "…"
+        } else {
+            sanitized
+        }
+    }
+
+    private fun describeCommunicationFailure(error: Exception): String = when (error) {
+        is SocketTimeoutException -> "tiempo de espera agotado"
+        is UnknownHostException -> "no se pudo resolver el host de la cámara"
+        is ConnectException -> "no se pudo establecer conexión HTTP"
+        is IOException -> "fallo de red (" + error.javaClass.simpleName + ")"
+        else -> error.javaClass.simpleName + " durante la petición HTTP"
+    }
+
+    private fun sanitizeThermalDiagnosticBody(body: String): String {
+        val sensitiveAssignment = Regex(
+            """(?i)(["']?(?:password|passwd|token|access_token|authorization|cookie|secret|credential|session|api[_-]?key)["']?\s*[=:]\s*)(["']?)([^"'\s,;&}]+)(["']?)"""
+        )
+        val withoutSecrets = sensitiveAssignment.replace(body) { match ->
+            match.groupValues[1] + match.groupValues[2] + "<redacted>" + match.groupValues[4]
+        }
+        val withoutUrls = Regex("""(?i)https?://[^\s"'<>]+""").replace(withoutSecrets, "<url-redacted>")
+        return if (withoutUrls.length > 500) withoutUrls.take(500) + "…" else withoutUrls
     }
 
     /**
@@ -329,8 +462,8 @@ class PTZController(
      * * **Por Preset ([presetIndex] != null):** Envía el comando CGI `action=gotoserver&code=GotoPreset`.
      * * **Por Coordenadas Ángulo/Zoom ([presetIndex] == null):** Envía el comando CGI `action=moveTo&code=PositionAbs`.
      *
-     * @param pan Ángulo o posición horizontal Pan (rango estándar `0..3600` en décimas de grado o grados `0..360`).
-     * @param tilt Ángulo o posición vertical Tilt (rango estándar `-900..900` en décimas de grado; `-900` = mirando al suelo).
+     * @param pan Ángulo horizontal Dahua (normalmente `0..3600`, décimas de grado).
+     * @param tilt Ángulo vertical Dahua (normalmente `0..900`, décimas de grado; `900` = 90° hacia abajo).
      * @param zoom Nivel de zoom óptico (`1..30`).
      * @param speed Velocidad de desplazamiento (`1..8`, por defecto `8`).
      * @param presetIndex Índice de preset almacenado en la cámara (`1..255`). Si no es `null`, invalida [pan], [tilt] y [zoom].
@@ -356,25 +489,34 @@ class PTZController(
                         )
                     } else {
                         listOf(
-                            "http://$ip/cgi-bin/ptz.cgi?action=moveTo&channel=1&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed",
-                            "http://$ip/cgi-bin/ptz.cgi?action=moveTo&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom",
-                            "http://$ip/cgi-bin/ptz.cgi?action=start&channel=1&code=PositionAbs&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed"
+                            "http://$ip/cgi-bin/ptz.cgi?action=start&channel=1&code=PositionABS&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed",
+                            "http://$ip/cgi-bin/ptz.cgi?action=start&code=PositionABS&arg1=$pan&arg2=$tilt&arg3=$zoom&arg4=$speed"
                         )
                     }
 
+                    var lastError = "HTTP Error en posicionamiento"
                     for (url in urls) {
                         try {
                             val request = Request.Builder().url(url).build()
                             client.newCall(request).execute().use { response ->
-                                if (response.isSuccessful) {
+                                val responseBody = response.body?.string().orEmpty().trim()
+                                if (response.isSuccessful &&
+                                    (responseBody.isEmpty() || responseBody.equals("OK", ignoreCase = true))
+                                ) {
                                     return@withTimeout "OK"
+                                }
+                                lastError = if (response.isSuccessful) {
+                                    responseBody.ifEmpty { "Respuesta CGI no reconocida" }.take(120)
+                                } else {
+                                    "HTTP ${response.code}"
                                 }
                             }
                         } catch (e: Exception) {
+                            lastError = e.message ?: "Error de comunicación"
                             Log.w("PTZController", "Error intentando moveToPosition url ($url): ${e.message}")
                         }
                     }
-                    "HTTP Error en posicionamiento"
+                    lastError
                 }
             } catch (e: TimeoutCancellationException) {
                 "Timeout al mover ($timeoutMs ms)"
@@ -410,7 +552,7 @@ class PTZController(
      * @param usePreset Si es `true`, activa el preset asignado ([DEFAULT_FORWARD_PRESET]); si es `false`, mueve a coordenadas ([DEFAULT_FORWARD_PAN], [DEFAULT_FORWARD_TILT], [DEFAULT_FORWARD_ZOOM]).
      * @return `"OK"` si la operación se ejecutó correctamente, o mensaje de error.
      */
-    suspend fun moveToForwardPosition(speed: Int = 8, usePreset: Boolean = false): String {
+    suspend fun moveToFrontPosition(speed: Int = 8, usePreset: Boolean = false): String {
         return if (usePreset) {
             moveToPosition(presetIndex = DEFAULT_FORWARD_PRESET, speed = speed)
         } else {
@@ -418,12 +560,21 @@ class PTZController(
         }
     }
 
+    /** Backward-compatible name for the front position. */
+    suspend fun moveToForwardPosition(speed: Int = 8, usePreset: Boolean = false): String {
+        return moveToFrontPosition(speed, usePreset)
+    }
+
     companion object {
+        private const val THERMAL_LOG_TAG = "ThermalReading"
+        private const val THERMAL_VIDEO_CHANNEL = 2
+        private const val THERMAL_API_COORDINATE_MAX = 8192
+
         /**
-         * Coordenada/Ángulo Tilt para Posición Protegida (apuntando verticalmente abajo, `-900` décimas de grado o `-90°`).
-         * Ajustar este valor de acuerdo a los límites físicos del gimbal del robot.
+         * Tilt para la Posición Protegida. Dahua usa 0 para horizontal y 900 para 90° hacia abajo.
+         * Ajustar al rango físico y unidades admitidos por el modelo de cámara.
          */
-        const val DEFAULT_PROTECTED_TILT = -900
+        const val DEFAULT_PROTECTED_TILT = 900
 
         /** Coordenada Pan por defecto para Posición Protegida (0°). */
         const val DEFAULT_PROTECTED_PAN = 0
