@@ -329,6 +329,106 @@
                 android:textColor="#00FF88"
                 android:textSize="8sp" />
 
+            <!-- ABSOLUTE PTZ INPUT -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="ABSOLUTE PTZ"
+                android:textColor="#AAAAAA"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="34dp"
+                android:layout_marginTop="3dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etAbsolutePan"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="#1E2328"
+                    android:hint="PAN°"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingHorizontal="4dp"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888"
+                    android:textSize="9sp" />
+
+                <View
+                    android:layout_width="3dp"
+                    android:layout_height="match_parent" />
+
+                <EditText
+                    android:id="@+id/etAbsoluteTilt"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="#1E2328"
+                    android:hint="TILT°"
+                    android:inputType="numberDecimal|numberSigned"
+                    android:paddingHorizontal="4dp"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:text="0"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888"
+                    android:textSize="9sp" />
+
+                <View
+                    android:layout_width="3dp"
+                    android:layout_height="match_parent" />
+
+                <EditText
+                    android:id="@+id/etAbsoluteZoom"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="#1E2328"
+                    android:hint="ZOOM"
+                    android:inputType="numberDecimal"
+                    android:paddingHorizontal="4dp"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#888888"
+                    android:textSize="9sp" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Pan −180°..180° | Tilt 0°..90° | Zoom 1..30 (blank = keep)"
+                android:textColor="#777777"
+                android:textSize="8sp" />
+
+            <Button
+                android:id="@+id/btnAbsoluteGo"
+                android:layout_width="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginTop="3dp"
+                android:backgroundTint="#007ACC"
+                android:padding="0dp"
+                android:text="GO TO POSITION"
+                android:textColor="#FFFFFF"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvAbsolutePositionStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="Absolute position: ready"
+                android:textColor="#00FF88"
+                android:textSize="8sp" />
+
             <!-- TAKE A PHOTO BUTTON -->
             <Button
                 android:id="@+id/btnTakeFoto"

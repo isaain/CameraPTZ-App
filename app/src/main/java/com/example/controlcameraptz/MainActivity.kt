@@ -914,6 +914,85 @@ class MainActivity : AppCompatActivity() {
                 ptzController.moveToProtectedPosition()
             }
         }
+        findViewById<Button>(R.id.btnAbsoluteGo)?.setOnClickListener {
+            submitAbsolutePositionFromInputs()
+        }
+    }
+
+    private fun submitAbsolutePositionFromInputs() {
+        val status = findViewById<TextView>(R.id.tvAbsolutePositionStatus)
+        val pan = findViewById<EditText>(R.id.etAbsolutePan)?.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+        val tilt = findViewById<EditText>(R.id.etAbsoluteTilt)?.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+        val zoomText = findViewById<EditText>(R.id.etAbsoluteZoom)?.text?.toString()?.trim().orEmpty()
+        val zoom = if (zoomText.isEmpty()) null else zoomText.replace(',', '.').toDoubleOrNull()
+
+        if (pan == null) {
+            status?.text = "Enter a valid pan angle"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+        if (tilt == null) {
+            status?.text = "Enter a valid tilt angle"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+        if (zoomText.isNotEmpty() && zoom == null) {
+            status?.text = "Enter a valid zoom value"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+        if (!pan.isFinite() || pan !in PTZController.ABSOLUTE_PAN_MIN_DEGREES..PTZController.ABSOLUTE_PAN_MAX_DEGREES) {
+            status?.text = "Pan range: -180° to 180°"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+        if (!tilt.isFinite() || tilt !in PTZController.ABSOLUTE_TILT_MIN_DEGREES..PTZController.ABSOLUTE_TILT_MAX_DEGREES) {
+            status?.text = "Tilt range: 0° to 90°"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+        if (zoom != null &&
+            (!zoom.isFinite() || zoom !in PTZController.ABSOLUTE_ZOOM_MIN..PTZController.ABSOLUTE_ZOOM_MAX)
+        ) {
+            status?.text = "Zoom range: ${PTZController.ABSOLUTE_ZOOM_MIN} to ${PTZController.ABSOLUTE_ZOOM_MAX}"
+            status?.setTextColor(Color.parseColor("#FF6666"))
+            return
+        }
+
+        moveCameraToAbsolutePosition(pan, tilt, zoom)
+    }
+
+    /**
+     * Envía una posición absoluta desde código en grados; un zoom nulo conserva el zoom actual.
+     * La llamada de red se ejecuta en Dispatchers.IO.
+     */
+    fun moveCameraToAbsolutePosition(pan: Double, tilt: Double, zoom: Double? = null) {
+        updatePtzCredentialsFromUi()
+        requestJoystickStop()
+        val goButton = findViewById<Button>(R.id.btnAbsoluteGo)
+        val status = findViewById<TextView>(R.id.tvAbsolutePositionStatus)
+        goButton?.isEnabled = false
+        status?.text = "Positioning..."
+        status?.setTextColor(Color.parseColor("#FFC107"))
+
+        lifecycleScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    ptzController.moveToAbsolutePosition(pan = pan, tilt = tilt, zoom = zoom)
+                }
+            }.getOrElse { error ->
+                error.message ?: "Error"
+            }
+
+            if (result == "OK") {
+                status?.text = "Position command sent"
+                status?.setTextColor(Color.parseColor("#00FF88"))
+            } else {
+                status?.text = "Position failed: $result"
+                status?.setTextColor(Color.parseColor("#FF6666"))
+            }
+            goButton?.isEnabled = true
+        }
     }
 
     private fun moveToCameraPosition(label: String, move: suspend () -> String) {
