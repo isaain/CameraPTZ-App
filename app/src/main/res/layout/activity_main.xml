@@ -30,16 +30,6 @@
             android:scaleType="fitStart"
             android:src="@drawable/genia_logo" />
 
-        <EditText
-            android:id="@+id/etIpVideo"
-            android:layout_width="130dp"
-            android:layout_height="28dp"
-            android:background="#1E2328"
-            android:paddingHorizontal="6dp"
-            android:text="rtsp://admin:admin123@192.168.1.108:554"
-            android:textColor="#00FF88"
-            android:textSize="9sp" />
-
         <View
             android:layout_width="0dp"
             android:layout_height="0dp"
@@ -57,25 +47,6 @@
             android:text="HIDE PANEL ▶"
             android:textColor="#00FF88"
             android:textSize="8sp" />
-
-        <!-- VIEW MODE SELECTOR (RGB Full / Thermal Full / Dual) -->
-        <TextView
-            android:id="@+id/tvViewLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="2dp"
-            android:text="VIEW:"
-            android:textColor="#AAAAAA"
-            android:textSize="8sp"
-            android:textStyle="bold" />
-
-        <Spinner
-            android:id="@+id/spinnerViewMode"
-            android:layout_width="95dp"
-            android:layout_height="28dp"
-            android:layout_marginEnd="6dp"
-            android:background="#1E2328"
-            android:popupBackground="#1E2328" />
 
         <!-- HIDE DATA SWITCH -->
         <TextView
@@ -260,6 +231,20 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- CAMERA IP / STREAM URL -->
+            <EditText
+                android:id="@+id/etIpVideo"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:hint="RTSP / IP de cámara"
+                android:inputType="textUri"
+                android:paddingHorizontal="6dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888"
+                android:textSize="9sp" />
+
             <!-- 8-WAY TOUCH D-PAD -->
             <GridLayout
                 android:layout_width="match_parent"
@@ -282,6 +267,35 @@
                 <Button android:id="@+id/btnDown" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:text="↓" android:textSize="11sp" android:padding="0dp" android:backgroundTint="#007ACC" android:textColor="#FFFFFF"/>
                 <Button android:id="@+id/btnDownRight" android:layout_width="0dp" android:layout_height="0dp" android:layout_rowWeight="1" android:layout_columnWeight="1" android:text="↘" android:textSize="11sp" android:padding="0dp" android:backgroundTint="#1E2328" android:textColor="#FFFFFF"/>
             </GridLayout>
+
+            <!-- PTZ MOVEMENT SPEED -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="#1E2328"
+                android:orientation="vertical"
+                android:paddingHorizontal="6dp"
+                android:paddingVertical="3dp">
+
+                <TextView
+                    android:id="@+id/tvPtzSpeed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/ptz_speed_default"
+                    android:textColor="#FFFFFF"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+
+                <SeekBar
+                    android:id="@+id/seekBarPtzSpeed"
+                    android:layout_width="match_parent"
+                    android:layout_height="28dp"
+                    android:max="7"
+                    android:progress="4"
+                    android:progressTint="#00FF88"
+                    android:thumbTint="#00FF88" />
+            </LinearLayout>
 
             <!-- QUICK PTZ POSITIONS -->
             <LinearLayout
@@ -329,7 +343,7 @@
                 android:textColor="#00FF88"
                 android:textSize="8sp" />
 
-            <!-- ABSOLUTE PTZ INPUT -->
+            <!-- ABSOLUTE PTZ controls temporarily disabled:
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -428,6 +442,140 @@
                 android:text="Absolute position: ready"
                 android:textColor="#00FF88"
                 android:textSize="8sp" />
+            -->
+
+            <!-- ZOOM: hold - to zoom out, hold + to zoom in -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnZoomOut"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E2328"
+                    android:padding="0dp"
+                    android:text="-"
+                    android:textColor="#FFFFFF"
+                    android:textSize="18sp" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="2"
+                    android:gravity="center"
+                    android:text="Zoom"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnZoomIn"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:backgroundTint="#1E2328"
+                    android:padding="0dp"
+                    android:text="+"
+                    android:textColor="#FFFFFF"
+                    android:textSize="18sp" />
+            </LinearLayout>
+            <!-- VIEW MODE SELECTOR -->
+            <TextView
+                android:id="@+id/tvViewLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="VIEW"
+                android:textColor="#AAAAAA"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+
+            <Spinner
+                android:id="@+id/spinnerViewMode"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:popupBackground="#1E2328" />
+
+            <!-- THERMAL IMAGE SETTINGS -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="THERMAL IMAGE"
+                android:textColor="#AAAAAA"
+                android:textSize="8sp"
+                android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Palette" android:textColor="#FFFFFF" android:textSize="8sp" />
+            <Spinner
+                android:id="@+id/spinnerThermalPalette"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:popupBackground="#1E2328" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Image style" android:textColor="#FFFFFF" android:textSize="8sp" />
+            <Spinner
+                android:id="@+id/spinnerThermalStyle"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:popupBackground="#1E2328" />
+            <TextView
+                android:id="@+id/tvThermalSharpness"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Sharpness: 8/15"
+                android:textColor="#FFFFFF"
+                android:textSize="8sp" />
+            <SeekBar
+                android:id="@+id/seekBarThermalSharpness"
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:max="15"
+                android:progress="8"
+                android:progressTint="#00FF88"
+                android:thumbTint="#00FF88" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Flip" android:textColor="#FFFFFF" android:textSize="8sp" />
+            <Spinner
+                android:id="@+id/spinnerThermalFlip"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:popupBackground="#1E2328" />
+            <EditText
+                android:id="@+id/etThermalFfcPeriod"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:hint="FFC period (seconds)"
+                android:inputType="number"
+                android:paddingHorizontal="6dp"
+                android:singleLine="true"
+                android:text="600"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#888888"
+                android:textSize="9sp" />
+            <Button
+                android:id="@+id/btnApplyThermalSettings"
+                android:layout_width="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginTop="3dp"
+                android:backgroundTint="#007ACC"
+                android:padding="0dp"
+                android:text="OK"
+                android:textColor="#FFFFFF"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/tvThermalSettingsStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Thermal settings: ready"
+                android:textColor="#00FF88"
+                android:textSize="8sp" />
 
             <!-- TAKE A PHOTO BUTTON -->
             <Button
@@ -478,51 +626,7 @@
                     android:textSize="8sp" />
             </LinearLayout>
 
-            <!-- ZOOM BUTTONS -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:orientation="horizontal">
 
-                <Button
-                    android:id="@+id/btnZoomIn"
-                    android:layout_width="0dp"
-                    android:layout_height="30dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1E2328"
-                    android:padding="0dp"
-                    android:text="🔍 ZOOM +"
-                    android:textColor="#FFFFFF"
-                    android:textSize="8sp" />
-
-                <View android:layout_width="4dp" android:layout_height="30dp"/>
-
-                <Button
-                    android:id="@+id/btnZoomOut"
-                    android:layout_width="0dp"
-                    android:layout_height="30dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1E2328"
-                    android:padding="0dp"
-                    android:text="🔍 ZOOM -"
-                    android:textColor="#FFFFFF"
-                    android:textSize="8sp" />
-            </LinearLayout>
-
-            <!-- JOYSTICK DIAGNOSTIC (visible feedback for CUAV H16 and other gamepads) -->
-            <TextView
-                android:id="@+id/tvJoystickDiagnostic"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="#1E2328"
-                android:padding="6dp"
-                android:text="Joystick: waiting..."
-                android:textColor="#00FF88"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:fontFamily="monospace" />
 
         </LinearLayout>
     </ScrollView>
