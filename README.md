@@ -2,11 +2,11 @@ Nombre: GenIA - Camera PTZ.
 
 Archivo de descarga: app-genia-cameraPTZ-01.apk
 
-Tecnolog?as: Android Studio y Kotlin.
+Tecnologias: Android Studio y Kotlin.
 
-Objetivo: App nativa que permita transmitir la imagen de la cámara PTZ en el radiocontrol y realizar movimientos como tambi?n la captura y grabación de la imagen t?rmica y rgb.
+Objetivo: App nativa que permita transmitir la imagen de la cámara PTZ en el radiocontrol y realizar movimientos como tambi?n la captura y grabación de la imagen termica y rgb.
 
-Conexi?n: Por medio del internet emitido del robot y el protocolo RTSP [rtsp://admin:admin@192.168.1.108:554](mailto:rtsp://admin:admin@192.168.1.108:554)
+Conexion: Por medio del internet emitido del robot y el protocolo RTSP [rtsp://admin:admin@192.168.1.108:554](mailto:rtsp://admin:admin@192.168.1.108:554)
 
 - Canal térmico: rtsp://192.168.1.108:554/live/ch1
 
@@ -37,19 +37,19 @@ Fase 2 de la aplicación:
 
 - Subir la retransmisión a la aplicación web de la cámara PTZ (En espera de la configuración).
 
-- Detección por inteligencia artificial.
+- Deteccion por inteligencia artificial.
 
 - Cambios de modos de la cámara según las opciones de Karelics. (En prueba Preset, adsolute y posición protegida.
 
-- FullScreen de la transmisi?n t?rmica. (Pendiente).
+- FullScreen de la transmision termica. (Pendiente).
 
-- Implementaci?n de modos de camara t?rmica y configuraci?n de vista. (En prueba).
+- Implementacion de modos de camara termica y configuraci?n de vista. (En prueba).
 
-- Opci?n?de rotación de la cámara?t?rmica (Flip). (En prueba).
+- Opcion de rotación de la camara termica (Flip). (En prueba).
 
-- Opci?n de "Front" para posicionar la cámara hacia al frente. (En prueba)
+- Opcion de "Front" para posicionar la cámara hacia al frente. (En prueba)
 
-- Opci?n "Stow" para posición protegida. (En prueba).
+- Opcion "Stow" para posición protegida. (En prueba).
 
 Vista desde el control remoto:
 
