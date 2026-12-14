@@ -128,58 +128,6 @@
                         android:layout_weight="1" />
                 </LinearLayout>
             </FrameLayout>
-
-            <!-- CHANNEL 2: THERMAL -->
-            <FrameLayout
-                android:id="@+id/frameThermal"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:visibility="gone">
-
-                <org.videolan.libvlc.util.VLCVideoLayout
-                    android:id="@+id/videoThermal"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="#000000" />
-
-                <!-- OVERLAYS CH 2 (CONTROLLED BY HIDE DATA) -->
-                <LinearLayout
-                    android:id="@+id/overlayCh2"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:clickable="false"
-                    android:focusable="false"
-                    android:orientation="vertical"
-                    android:padding="6dp">
-
-                    <!-- GENIA WATERMARK OVERLAY TOP-LEFT (HIDDEN WHEN HIDE DATA IS ON) -->
-                    <ImageView
-                        android:id="@+id/ivWatermarkCh2"
-                        android:layout_width="90dp"
-                        android:layout_height="24dp"
-                        android:layout_gravity="top|start"
-                        android:layout_margin="2dp"
-                        android:background="#80000000"
-                        android:contentDescription="Watermark"
-                        android:padding="2dp"
-                        android:src="@drawable/genia_logo" />
-
-                    <View
-                        android:layout_width="0dp"
-                        android:layout_height="0dp"
-                        android:layout_weight="1" />
-                </LinearLayout>
-
-                <!-- TRANSPARENT TOUCH INTERCEPTOR FOR THERMAL SPOT TEMP READING -->
-                <View
-                    android:id="@+id/thermalTouchOverlay"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="@android:color/transparent"
-                    android:clickable="true"
-                    android:focusable="false" />
-            </FrameLayout>
         </LinearLayout>
 
         <!-- FLOATING SHOW PANEL BUTTON (WHEN PANEL IS HIDDEN) -->
@@ -195,23 +143,6 @@
             android:text="SHOW PANEL ◀"
             android:textColor="#00FF88"
             android:textSize="8sp"
-            android:visibility="gone" />
-
-        <!-- FLOATING THERMAL READING PILL -->
-        <TextView
-            android:id="@+id/tvThermalReading"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="20dp"
-            android:background="@drawable/bg_thermal_pill"
-            android:drawableStart="@android:drawable/stat_sys_warning"
-            android:drawablePadding="8dp"
-            android:paddingHorizontal="18dp"
-            android:paddingVertical="10dp"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
 
@@ -296,52 +227,6 @@
                     android:progressTint="#00FF88"
                     android:thumbTint="#00FF88" />
             </LinearLayout>
-
-            <!-- QUICK PTZ POSITIONS -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:layout_marginTop="6dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnFrontPosition"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:backgroundTint="#007ACC"
-                    android:padding="0dp"
-                    android:text="FRONT"
-                    android:textColor="#FFFFFF"
-                    android:textSize="8sp"
-                    android:textStyle="bold" />
-
-                <View
-                    android:layout_width="4dp"
-                    android:layout_height="match_parent" />
-
-                <Button
-                    android:id="@+id/btnProtectedPosition"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:backgroundTint="#1E2328"
-                    android:padding="0dp"
-                    android:text="STOW"
-                    android:textColor="#FFFFFF"
-                    android:textSize="8sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvPresetPositionStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center"
-                android:text="Position: ready"
-                android:textColor="#00FF88"
-                android:textSize="8sp" />
 
             <!-- ABSOLUTE PTZ controls temporarily disabled:
             <TextView
@@ -483,100 +368,6 @@
                     android:textColor="#FFFFFF"
                     android:textSize="18sp" />
             </LinearLayout>
-            <!-- VIEW MODE SELECTOR -->
-            <TextView
-                android:id="@+id/tvViewLabel"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="VIEW"
-                android:textColor="#AAAAAA"
-                android:textSize="8sp"
-                android:textStyle="bold" />
-
-            <Spinner
-                android:id="@+id/spinnerViewMode"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:background="#1E2328"
-                android:popupBackground="#1E2328" />
-
-            <!-- THERMAL IMAGE SETTINGS -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="THERMAL IMAGE"
-                android:textColor="#AAAAAA"
-                android:textSize="8sp"
-                android:textStyle="bold" />
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Palette" android:textColor="#FFFFFF" android:textSize="8sp" />
-            <Spinner
-                android:id="@+id/spinnerThermalPalette"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:background="#1E2328"
-                android:popupBackground="#1E2328" />
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Image style" android:textColor="#FFFFFF" android:textSize="8sp" />
-            <Spinner
-                android:id="@+id/spinnerThermalStyle"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:background="#1E2328"
-                android:popupBackground="#1E2328" />
-            <TextView
-                android:id="@+id/tvThermalSharpness"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Sharpness: 8/15"
-                android:textColor="#FFFFFF"
-                android:textSize="8sp" />
-            <SeekBar
-                android:id="@+id/seekBarThermalSharpness"
-                android:layout_width="match_parent"
-                android:layout_height="28dp"
-                android:max="15"
-                android:progress="8"
-                android:progressTint="#00FF88"
-                android:thumbTint="#00FF88" />
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Flip" android:textColor="#FFFFFF" android:textSize="8sp" />
-            <Spinner
-                android:id="@+id/spinnerThermalFlip"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:background="#1E2328"
-                android:popupBackground="#1E2328" />
-            <EditText
-                android:id="@+id/etThermalFfcPeriod"
-                android:layout_width="match_parent"
-                android:layout_height="32dp"
-                android:background="#1E2328"
-                android:hint="FFC period (seconds)"
-                android:inputType="number"
-                android:paddingHorizontal="6dp"
-                android:singleLine="true"
-                android:text="600"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#888888"
-                android:textSize="9sp" />
-            <Button
-                android:id="@+id/btnApplyThermalSettings"
-                android:layout_width="match_parent"
-                android:layout_height="30dp"
-                android:layout_marginTop="3dp"
-                android:backgroundTint="#007ACC"
-                android:padding="0dp"
-                android:text="OK"
-                android:textColor="#FFFFFF"
-                android:textSize="9sp"
-                android:textStyle="bold" />
-            <TextView
-                android:id="@+id/tvThermalSettingsStatus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Thermal settings: ready"
-                android:textColor="#00FF88"
-                android:textSize="8sp" />
-
             <!-- TAKE A PHOTO BUTTON -->
             <Button
                 android:id="@+id/btnTakeFoto"
