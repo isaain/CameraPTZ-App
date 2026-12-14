@@ -25,9 +25,13 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -95,6 +99,11 @@ class MainActivity : AppCompatActivity() {
     private var lastJoystickLogAt = 0L
     private var tvJoystickDiagnostic: TextView? = null
     private var lastJoystickDiagnosticCommand: String? = null
+    private var mediaPlayerThermal: MediaPlayer? = null
+    private var hideReadingRunnable: Runnable? = null
+    private var thermalJob: Job? = null
+    /** Identificador de la consulta térmica en curso para descartar respuestas desactualizadas. */
+    private var thermalRequestId = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,12 +116,14 @@ class MainActivity : AppCompatActivity() {
 
         safelyRunInit("hideSystemUI") { hideSystemUI() }
         safelyRunInit("checkPermissions") { checkPermissions() }
+        safelyRunInit("setupViewModes") { setupViewModes() }
         safelyRunInit("setupSwitches") { setupSwitches() }
         safelyRunInit("setupPtzSpeedControl") { setupPtzSpeedControl() }
         safelyRunInit("setupTouchPad") { setupTouchPad() }
         safelyRunInit("setupRecordButton") { setupRecordButton() }
         safelyRunInit("setupPanelToggle") { setupPanelToggle() }
         safelyRunInit("setupIpField") { setupIpField() }
+        safelyRunInit("setupThermalTapListener") { setupThermalTapListener() }
         safelyRunInit("initJoystickDiagnostic") { initJoystickDiagnostic() }
         safelyRunInit("initLibVlcStreams") { initLibVlcStreams() }
         safelyRunInit("startJoystickCommandWorker") { startJoystickCommandWorker() }
@@ -568,12 +579,239 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Configura el selector de vista del panel derecho: RGB (óptica a pantalla completa) o Dual.
+     */
+    private fun setupViewModes() {
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode) ?: return
+        val frameRgb = findViewById<FrameLayout>(R.id.frameRgb)
+        val frameThermal = findViewById<FrameLayout>(R.id.frameThermal)
+        val videoRgb = findViewById<VLCVideoLayout>(R.id.videoRgb)
+        val videoThermal = findViewById<VLCVideoLayout>(R.id.videoThermal)
+
+        val options = arrayOf("RGB", "Dual")
+        val adapter = ArrayAdapter(this, R.layout.spinner_view_mode_item, options).apply {
+            setDropDownViewResource(R.layout.spinner_view_mode_dropdown_item)
+        }
+        spinnerView.adapter = adapter
+        spinnerView.setSelection(0)
+
+        spinnerView.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                safelyRunInit("onViewModeSelected") {
+                    if (frameRgb == null || frameThermal == null) return@safelyRunInit
+                    val paramsRgb = frameRgb.layoutParams as? LinearLayout.LayoutParams
+                        ?: return@safelyRunInit
+                    val paramsThermal = frameThermal.layoutParams as? LinearLayout.LayoutParams
+                        ?: return@safelyRunInit
+                    // Both frames use weighted width so the visible stream fills the available area.
+                    paramsRgb.width = 0
+                    paramsThermal.width = 0
+                    when (position) {
+                        0 -> { // RGB fullscreen
+                            frameRgb.visibility = View.VISIBLE
+                            frameThermal.visibility = View.GONE
+                            videoRgb?.visibility = View.VISIBLE
+                            videoThermal?.visibility = View.GONE
+                            paramsRgb.weight = 1f
+                            paramsThermal.weight = 0f
+                            frameRgb.layoutParams = paramsRgb
+                            frameThermal.layoutParams = paramsThermal
+                            videoRgb?.let { mediaPlayerRgb?.attachViews(it, null, false, false) }
+                            mediaPlayerRgb?.play()
+                        }
+                        1 -> { // Dual split
+                            frameRgb.visibility = View.VISIBLE
+                            frameThermal.visibility = View.VISIBLE
+                            videoRgb?.visibility = View.VISIBLE
+                            videoThermal?.visibility = View.VISIBLE
+                            paramsRgb.weight = 1f
+                            paramsThermal.weight = 1f
+                            frameRgb.layoutParams = paramsRgb
+                            frameThermal.layoutParams = paramsThermal
+                            videoRgb?.let { mediaPlayerRgb?.attachViews(it, null, false, false) }
+                            videoThermal?.let { mediaPlayerThermal?.attachViews(it, null, false, false) }
+                            mediaPlayerRgb?.play()
+                            mediaPlayerThermal?.play()
+                        }
+                    }
+                    videoRgb?.requestLayout()
+                    videoThermal?.requestLayout()
+                    frameRgb.requestLayout()
+                    frameThermal.requestLayout()
+                    findViewById<View>(R.id.videoContainer)?.requestLayout()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+    }
+
+    /**
+     * Comprueba si el modo Dual está activo para habilitar la lectura térmica táctil.
+     */
+    private fun isThermalModeActive(): Boolean {
+        val spinnerView = findViewById<Spinner>(R.id.spinnerViewMode)
+        return spinnerView?.selectedItemPosition == 1
+    }
+
+    /**
+     * Configura el listener táctil sobre el overlay térmico para medición puntual de temperatura.
+     *
+     * - En modo Dual habilita la medición; en RGB la deshabilita.
+     * - Solo consulta en ACTION_UP para evitar peticiones duplicadas.
+     * - Descarta toques fuera del área útil de video (márgenes negros).
+     * - Utiliza un requestId creciente para que una respuesta antigua no sobrescriba un toque más reciente.
+     * - Respeta el switch HIDE DATA: si está activo, oculta el resultado y no consulta.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupThermalTapListener() {
+        val touchOverlay = findViewById<View>(R.id.thermalTouchOverlay) ?: return
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading) ?: return
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+
+        touchOverlay.setOnTouchListener { v, event ->
+            if (!isThermalModeActive()) {
+                return@setOnTouchListener false
+            }
+
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_UP -> {
+                    if (switchHideData?.isChecked == true) {
+                        tvReading.visibility = View.GONE
+                        return@setOnTouchListener true
+                    }
+
+                    val result = mapViewTapToSensorPoint(
+                        touchX = event.x,
+                        touchY = event.y,
+                        viewWidth = v.width,
+                        viewHeight = v.height,
+                        sensorWidth = 640,
+                        sensorHeight = 512
+                    )
+
+                    if (!result.insideImage || result.point == null) {
+                        tvReading.text = "Select a point within the thermal area"
+                        tvReading.visibility = View.VISIBLE
+                        hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+                        hideReadingRunnable = Runnable { tvReading.visibility = View.GONE }
+                        hideReadingRunnable?.let { tvReading.postDelayed(it, 4000L) }
+                        return@setOnTouchListener true
+                    }
+
+                    val point = result.point
+                    android.util.Log.d(
+                        "ThermalTap",
+                        "Tap on thermal viewer (${event.x}, ${event.y}) -> 640x512 sensor: (${point.x}, ${point.y})"
+                    )
+
+                    tvReading.visibility = View.GONE
+
+                    val currentRequestId = ++thermalRequestId
+                    onThermalPointTapped(point.x, point.y, tvReading, currentRequestId)
+                    v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    tvReading.visibility = View.GONE
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    /**
+     * Consulta la temperatura radiométrica del punto seleccionado en el sensor térmico y actualiza la UI.
+     *
+     * @param sensorX Coordenada X en el sensor térmico (`0..639`).
+     * @param sensorY Coordenada Y en el sensor térmico (`0..511`).
+     * @param tvReading Componente TextView para mostrar el resultado térmico.
+     * @param requestId Identificador de la petición; se ignora si ya llegó una más reciente.
+     */
+    @SuppressLint("SetTextI18n")
+    private fun onThermalPointTapped(sensorX: Int, sensorY: Int, tvReading: TextView, requestId: Long) {
+        val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
+        if (switchHideData?.isChecked == true) {
+            tvReading.visibility = View.GONE
+            return
+        }
+
+        updatePtzCredentialsFromUi()
+
+        thermalJob?.cancel()
+        thermalJob = lifecycleScope.launch(Dispatchers.Main) {
+            val result = try {
+                ptzController.getSpotTemperature(sensorX, sensorY)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e(
+                    "ThermalTap",
+                    "Unexpected error querying point: " + e.javaClass.simpleName
+                )
+                ThermalReadingResult(
+                    null,
+                    null,
+                    null,
+                    "Communication error querying the camera (" + e.javaClass.simpleName + ")."
+                )
+            }
+
+            if (requestId != thermalRequestId) {
+                android.util.Log.d("ThermalTap", "Ignored stale response for requestId=" + requestId)
+                return@launch
+            }
+
+            if (switchHideData?.isChecked == true) {
+                tvReading.visibility = View.GONE
+                return@launch
+            }
+
+            if (result.temperature != null && result.temperature.isFinite()) {
+                val formattedTemp = String.format(Locale.getDefault(), "%.1f", result.temperature)
+                tvReading.text =
+                    formattedTemp
+                android.util.Log.d("ThermalTap", "UI displaying valid temperature for requestId=" + requestId)
+            } else {
+                val errorMessage = result.errorMessage ?: "the camera returned no valid measurement"
+                tvReading.text =
+                    "Temperature unavailable: " + errorMessage +
+                        "\nPoint: (" + sensorX + ", " + sensorY + ")"
+                android.util.Log.w(
+                    "ThermalTap",
+                    "No temperature returned for requestId=" + requestId + ": " + errorMessage
+                )
+            }
+            tvReading.visibility = View.VISIBLE
+
+            hideReadingRunnable?.let { tvReading.removeCallbacks(it) }
+            hideReadingRunnable = Runnable {
+                tvReading.visibility = View.GONE
+            }.also {
+                tvReading.postDelayed(it, 4000L)
+            }
+        }
+    }
+
     private fun setupSwitches() {
         val switchHideData = findViewById<SwitchMaterial>(R.id.switchHideData)
         val overlayCh1 = findViewById<LinearLayout>(R.id.overlayCh1)
+        val overlayCh2 = findViewById<LinearLayout>(R.id.overlayCh2)
+        val tvReading = findViewById<TextView>(R.id.tvThermalReading)
 
         switchHideData?.setOnCheckedChangeListener { _, isChecked ->
-            overlayCh1?.visibility = if (isChecked) View.GONE else View.VISIBLE
+            if (isChecked) {
+                thermalJob?.cancel()
+                overlayCh1?.visibility = View.GONE
+                overlayCh2?.visibility = View.GONE
+                tvReading?.visibility = View.GONE
+            } else {
+                overlayCh1?.visibility = View.VISIBLE
+                overlayCh2?.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -683,6 +921,7 @@ class MainActivity : AppCompatActivity() {
 
             // Activar grabación nativa RTSP de LibVLC en la carpeta Movies (cero pantalla negra)
             mediaPlayerRgb?.record(publicMoviesDir.absolutePath)
+            mediaPlayerThermal?.record(publicMoviesDir.absolutePath)
 
             isRecording = true
             val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
@@ -698,6 +937,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopRecording() {
         try {
             mediaPlayerRgb?.record(null)
+            mediaPlayerThermal?.record(null)
             isRecording = false
 
             val btnRecord = findViewById<Button>(R.id.btnRecordVideo)
@@ -789,13 +1029,20 @@ class MainActivity : AppCompatActivity() {
 
         try {
             val urlOptical = getStreamUrl(1) // Channel 1 = Optical / RGB
+            val urlThermal = getStreamUrl(2) // Channel 2 = Thermal
 
             android.util.Log.d("StreamChannelDebug", "RELOAD -> RGB MediaPlayer (Ch 1) URL: $urlOptical")
+            android.util.Log.d("StreamChannelDebug", "RELOAD -> Thermal MediaPlayer (Ch 2) URL: $urlThermal")
 
             mediaPlayerRgb?.media = Media(libVLC, Uri.parse(urlOptical)).apply {
                 setHWDecoderEnabled(true, false)
             }
             mediaPlayerRgb?.play()
+
+            mediaPlayerThermal?.media = Media(libVLC, Uri.parse(urlThermal)).apply {
+                setHWDecoderEnabled(true, false)
+            }
+            mediaPlayerThermal?.play()
 
             Toast.makeText(this, "Reconnecting RTSP stream...", Toast.LENGTH_SHORT).show()
         } catch (e: Throwable) {
@@ -1059,6 +1306,11 @@ class MainActivity : AppCompatActivity() {
             layout = findViewById(R.id.videoRgb),
             channel = 1
         )
+        mediaPlayerThermal = createPlayer(
+            streamName = "Thermal",
+            layout = findViewById(R.id.videoThermal),
+            channel = 2
+        )
     }
 
     override fun onDestroy() {
@@ -1067,6 +1319,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         try {
             mediaPlayerRgb?.release()
+            mediaPlayerThermal?.release()
             if (::libVLC.isInitialized) {
                 libVLC.release()
             }
