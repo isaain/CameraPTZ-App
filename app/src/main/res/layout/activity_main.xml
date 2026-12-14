@@ -545,6 +545,13 @@
                 android:layout_height="32dp"
                 android:background="#1E2328"
                 android:popupBackground="#1E2328" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="FFC mode" android:textColor="#FFFFFF" android:textSize="8sp" />
+            <Spinner
+                android:id="@+id/spinnerThermalFfcMode"
+                android:layout_width="match_parent"
+                android:layout_height="32dp"
+                android:background="#1E2328"
+                android:popupBackground="#1E2328" />
             <EditText
                 android:id="@+id/etThermalFfcPeriod"
                 android:layout_width="match_parent"
@@ -566,6 +573,17 @@
                 android:backgroundTint="#007ACC"
                 android:padding="0dp"
                 android:text="OK"
+                android:textColor="#FFFFFF"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+            <Button
+                android:id="@+id/btnThermalLensInit"
+                android:layout_width="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginTop="3dp"
+                android:backgroundTint="#1E2328"
+                android:padding="0dp"
+                android:text="LENS INIT"
                 android:textColor="#FFFFFF"
                 android:textSize="9sp"
                 android:textStyle="bold" />

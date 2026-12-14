@@ -396,19 +396,47 @@ class PTZController(
 
     private data class ThermalHttpResponse(val code: Int, val body: String)
 
+    /**
+     * Aplica la configuración de imagen térmica replicando exactamente los valores que usa la
+     * interfaz web Karelics (camera.js -> `attr_picture`):
+     *
+     * - Paleta / pseudo-color: `VideoColor.Style` = valor de `VideoInColor.Style.SupportList`.
+     * - Estilo: `VideoColor.Style` para canales no térmicos (`Gentle`/`Standard`/`Flamboyant`).
+     * - Nitidez: `VideoInSharpness.Sharpness` (0..15).
+     * - Orientación: `VideoImageControl.Flip` + `VideoImageControl.Rotate90`, con equivalencia
+     *   0 = sin rotación, 1 = 90° horario, 3 = Flip 180°, 2 = 90° antihorario. `Mirror` se deja
+     *   intacto porque la web Karelics no lo combina con Flip.
+     * - FFC: `VideoInFFC.Mode` (Manual/Auto) y `VideoInFFC.Period` solo cuando el modo no es Manual.
+     *
+     * @param palette Valor de pseudo-color, p. ej. `WhiteHot`, `IronRed`, `RainbowEx`.
+     * @param style Estilo de imagen (`Gentle`, `Standard`, `Flamboyant`).
+     * @param sharpness Nitidez (0..15).
+     * @param flipMode Modo de orientación (ver [ThermalFlipMode]).
+     * @param ffcPeriodSeconds Periodo de FFC en segundos (1..86400). Se ignora si `ffcMode` es `Manual`.
+     * @param ffcMode Modo de FFC (`Manual` o `Auto`). `null` mantiene el modo actual.
+     */
     suspend fun applyThermalSettings(
         palette: String,
         style: String,
         sharpness: Int,
-        flip: Boolean,
-        ffcPeriodSeconds: Int
+        flipMode: ThermalFlipMode,
+        ffcPeriodSeconds: Int?,
+        ffcMode: String? = null
     ): String = withContext(Dispatchers.IO) {
         if (palette !in THERMAL_PALETTE_VALUES) return@withContext "Unsupported thermal palette"
         if (style !in THERMAL_STYLE_VALUES) return@withContext "Unsupported thermal image style"
         if (sharpness !in 0..15) return@withContext "Sharpness must be between 0 and 15"
-        if (ffcPeriodSeconds !in 1..86400) return@withContext "FFC period must be between 1 and 86400 seconds"
+        if (ffcMode != null && ffcMode !in THERMAL_FFC_MODES) return@withContext "Unsupported FFC mode"
+        if (ffcMode != "Manual" && ffcPeriodSeconds != null && ffcPeriodSeconds !in 1..86400) {
+            return@withContext "FFC period must be between 1 and 86400 seconds"
+        }
 
-        Log.i(THERMAL_LOG_TAG, "applyThermalSettings requested: palette=" + palette + " style=" + style + " sharpness=" + sharpness + " flip=" + flip + " ffcPeriod=" + ffcPeriodSeconds)
+        Log.i(
+            THERMAL_LOG_TAG,
+            "applyThermalSettings requested: palette=" + palette + " style=" + style +
+                " sharpness=" + sharpness + " flipMode=" + flipMode +
+                " ffcMode=" + (ffcMode ?: "<keep>") + " ffcPeriod=" + (ffcPeriodSeconds ?: "<keep>")
+        )
 
         val channelIndex = THERMAL_VIDEO_CHANNEL - 1
         val coreTables = try {
@@ -421,23 +449,23 @@ class PTZController(
             return@withContext "Could not read thermal config tables: " + describeCommunicationFailure(e)
         }
 
-        // Palette/mode lives under VideoColor (or legacy VideoInColor) as Colorization in Dahua
-        // thermal firmware. ThermographyOptions.Colorization is a fallback for units that expose
-        // it there instead. Prefer the table that actually exposes the field.
+        // En la web Karelics la paleta de un canal térmico se publica como
+        // `VideoInColor.Style` con los valores de `SupportList` (WhiteHot, IronRed, ...),
+        // y en el backend se persiste con `setConfig` sobre la tabla VideoColor.
+        // Se prueba VideoColor primero y luego VideoInColor por compatibilidad.
         val paletteField = try {
             val videoColor = readThermalConfigTable("VideoColor")
-            findThermalConfigField(videoColor.body, "VideoColor", channelIndex, "Colorization")
-                ?: findThermalConfigField(videoColor.body, "VideoColor", channelIndex, "Palette")
+            findThermalConfigField(videoColor.body, "VideoColor", channelIndex, "Style")
+                ?: findThermalConfigField(videoColor.body, "VideoColor", channelIndex, "Colorization")
                 ?: runCatching {
                     val videoInColor = readThermalConfigTable("VideoInColor")
                     findThermalConfigField(videoInColor.body, "VideoInColor", channelIndex, "Colorization")
-                        ?: findThermalConfigField(videoInColor.body, "VideoInColor", channelIndex, "Palette")
                 }.getOrNull()
         } catch (e: Exception) {
             null
         } ?: findThermalConfigField(
             coreTables.getValue("ThermographyOptions").body, "ThermographyOptions", channelIndex, "Colorization"
-        ) ?: return@withContext "Thermal channel Colorization is not exposed (tried VideoColor, VideoInColor, ThermographyOptions)"
+        ) ?: return@withContext "Thermal channel Colorization/Style is not exposed (tried VideoColor, VideoInColor, ThermographyOptions)"
 
         Log.i(THERMAL_LOG_TAG, "thermal palette field resolved: " + paletteField + " -> " + palette)
 
@@ -455,21 +483,21 @@ class PTZController(
                 findThermalConfigField(legacy.body, "VideoInColor", channelIndex, "Style")
             }.getOrNull()
         } ?: return@withContext "Thermal channel Style is not exposed by VideoColor or VideoInColor"
+
         val sharpnessField = findThermalConfigField(
             coreTables.getValue("VideoInSharpness").body, "VideoInSharpness", channelIndex, "Sharpness"
         ) ?: return@withContext "Thermal channel Sharpness is not exposed by VideoInSharpness"
 
-        // Thermal channel image orientation (Flip / Mirror / Rotate90) lives under the
-        // VideoImageControl table in this Dahua firmware (index = channelIndex). The web UI
-        // achieves a full 180° inversion by combining Flip=true with Mirror=true, while 0°
-        // resets both to false. Rotate90 is forced to 0 so the 180° is a full inversion rather
-        // than a quarter turn. When VideoImageControl does not expose a key, we fall back to the
-        // legacy VideoInRotate table (same fallback strategy used by camera.js).
+        // Orientación tal como la implementa camera.js en `#attr_pic_flip`:
+        //   valor "0" -> Flip=false, Rotate90=0
+        //   valor "1" -> Flip=false, Rotate90=1
+        //   valor "3" -> Flip=true,  Rotate90=0
+        //   valor "2" -> Flip=false, Rotate90=2
+        // Es decir: Flip solo se activa en la opción 3 (180°) y Rotate90 toma el valor del modo.
         val videoImageControl = runCatching { readThermalConfigTable("VideoImageControl") }.getOrNull()
         val videoInRotate = runCatching { readThermalConfigTable("VideoInRotate") }.getOrNull()
 
-        fun resolveFlipField(field: String): String? {
-            // Prefer VideoImageControl, fall back to VideoInRotate, then null.
+        fun resolveOrientationField(field: String): String? {
             val fromImageControl = videoImageControl?.let {
                 findThermalConfigField(it.body, "VideoImageControl", channelIndex, field)
             }
@@ -479,29 +507,24 @@ class PTZController(
             }
         }
 
-        val flipField = resolveFlipField("Flip")
+        val flipField = resolveOrientationField("Flip")
             ?: return@withContext "Thermal channel Flip is not exposed by VideoImageControl or VideoInRotate"
-        val mirrorField = resolveFlipField("Mirror")
-        val rotate90Field = resolveFlipField("Rotate90")
+        val rotate90Field = resolveOrientationField("Rotate90")
 
-        // Ordered settings: core thermal adjustments first, then the orientation (flip) commands.
-        // The orientation commands follow the camera.js fallback: Flip=true + Mirror=true for a
-        // full 180° inversion, Flip=false + Mirror=false for 0°, and Rotate90 forced to 0.
         val coreSettings = listOf(
             "thermal palette" to (paletteField to palette),
             "thermal style" to (styleField to style),
             "thermal sharpness" to (sharpnessField to sharpness.toString())
         )
-        val flipSettings = buildList {
-            add("thermal flip" to (flipField to if (flip) "true" else "false"))
-            if (mirrorField != null) {
-                add("thermal mirror" to (mirrorField to if (flip) "true" else "false"))
-            }
+
+        val orientationSettings = buildList {
+            add("thermal flip" to (flipField to if (flipMode.flip) "true" else "false"))
             if (rotate90Field != null) {
-                add("thermal rotate90" to (rotate90Field to "0"))
+                add("thermal rotate90" to (rotate90Field to flipMode.rotate90.toString()))
             }
         }
-        for ((group, setting) in coreSettings + flipSettings) {
+
+        for ((group, setting) in coreSettings + orientationSettings) {
             val response = try {
                 executeThermalGet(
                     "/cgi-bin/configManager.cgi",
@@ -521,31 +544,89 @@ class PTZController(
                 return@withContext group + " rejected by camera (HTTP " + response.code + "): " + body
             }
         }
-        Log.i(THERMAL_LOG_TAG, "thermal flip applied: flip=" + flip + " mirror=" + flip + " rotate90=0")
+        Log.i(
+            THERMAL_LOG_TAG,
+            "thermal orientation applied: flip=" + flipMode.flip + " rotate90=" + flipMode.rotate90
+        )
 
-        val ffcField = runCatching {
-            val ffc = readThermalConfigTable("VideoInFFC")
-            findThermalConfigField(ffc.body, "VideoInFFC", channelIndex, "Period")
-        }.getOrNull()
-        if (ffcField == null) {
-            return@withContext "Thermal image settings applied, but VideoInFFC does not expose Period for this channel"
+        // FFC: `VideoInFFC.Mode` (Manual/Auto) controla si se muestra y aplica el periodo.
+        val ffcTable = runCatching { readThermalConfigTable("VideoInFFC") }.getOrNull()
+        val ffcModeField = ffcTable?.let {
+            findThermalConfigField(it.body, "VideoInFFC", channelIndex, "Mode")
         }
-        val ffcResponse = try {
-            executeThermalGet(
-                "/cgi-bin/configManager.cgi",
-                linkedMapOf("action" to "setConfig", ffcField to ffcPeriodSeconds.toString())
-            )
+        val ffcPeriodField = ffcTable?.let {
+            findThermalConfigField(it.body, "VideoInFFC", channelIndex, "Period")
+        }
+
+        var ffcWarning: String? = null
+        if (ffcModeField != null && ffcMode != null) {
+            try {
+                val response = executeThermalGet(
+                    "/cgi-bin/configManager.cgi",
+                    linkedMapOf("action" to "setConfig", ffcModeField to ffcMode)
+                )
+                val body = response.body.trim()
+                if (response.code !in 200..299 || !body.equals("OK", ignoreCase = true)) {
+                    Log.w(THERMAL_LOG_TAG, "FFC mode rejected: HTTP " + response.code + " body=" + body)
+                    ffcWarning = "FFC Mode was rejected (HTTP " + response.code + "): " + body
+                }
+            } catch (e: Exception) {
+                Log.e(THERMAL_LOG_TAG, "Could not apply FFC mode", e)
+                ffcWarning = "FFC Mode failed: " + describeCommunicationFailure(e)
+            }
+        }
+
+        // En modo Manual la web Karelics oculta el periodo: no lo envía.
+        val effectiveFfcMode = ffcMode ?: ffcTable?.let {
+            Regex("(?im)table\\.VideoInFFC\\[" + channelIndex + "]\\.Mode\\s*=\\s*(\\w+)")
+                .find(it.body)?.groupValues?.getOrNull(1)
+        }
+        val shouldApplyPeriod = effectiveFfcMode != "Manual" && ffcPeriodSeconds != null
+
+        if (shouldApplyPeriod) {
+            if (ffcPeriodField == null) {
+                ffcWarning = "VideoInFFC does not expose Period for this channel"
+            } else {
+                try {
+                    val response = executeThermalGet(
+                        "/cgi-bin/configManager.cgi",
+                        linkedMapOf("action" to "setConfig", ffcPeriodField to ffcPeriodSeconds.toString())
+                    )
+                    val body = response.body.trim()
+                    if (response.code !in 200..299 || !body.equals("OK", ignoreCase = true)) {
+                        Log.w(THERMAL_LOG_TAG, "FFC period rejected: HTTP " + response.code + " body=" + body)
+                        ffcWarning = "FFC Period was rejected (HTTP " + response.code + "): " + body
+                    }
+                } catch (e: Exception) {
+                    Log.e(THERMAL_LOG_TAG, "Could not apply FFC period field " + ffcPeriodField, e)
+                    ffcWarning = "FFC Period failed: " + describeCommunicationFailure(e)
+                }
+            }
+        }
+
+        return@withContext ffcWarning ?: "OK"
+    }
+
+    /**
+     * Inicializa la lente térmica (`ThermalLensInit`), equivalente al botón `onLensInit` de
+     * camera.js que ejecuta `PTZ.start("ThermalLensInit", 0, 0, 0)`.
+     */
+    suspend fun thermalLensInit(): String = withContext(Dispatchers.IO) {
+        try {
+            val ip = getCleanIp()
+            val url = "http://$ip/cgi-bin/ptz.cgi?action=start&channel=1&code=ThermalLensInit&arg1=0&arg2=0&arg3=0&arg4=0"
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                val body = response.body?.string().orEmpty().trim()
+                Log.d(THERMAL_LOG_TAG, "ThermalLensInit HTTP " + response.code + " body=" + body)
+                if (response.isSuccessful && (body.isEmpty() || body.equals("OK", ignoreCase = true))) {
+                    "OK"
+                } else {
+                    "ThermalLensInit rejected (HTTP " + response.code + "): " + body
+                }
+            }
         } catch (e: Exception) {
-            Log.e(THERMAL_LOG_TAG, "Could not apply FFC period field " + ffcField, e)
-            return@withContext "Thermal image settings applied, but FFC Period failed: " +
-                describeCommunicationFailure(e)
+            "ThermalLensInit failed: " + describeCommunicationFailure(e)
         }
-        val ffcBody = ffcResponse.body.trim()
-        if (ffcResponse.code !in 200..299 || !ffcBody.equals("OK", ignoreCase = true)) {
-            return@withContext "Thermal image settings applied, but FFC Period was rejected (HTTP " +
-                ffcResponse.code + "): " + ffcBody
-        }
-        "OK"
     }
 
     private fun readThermalConfigTable(name: String): ThermalHttpResponse {
@@ -914,42 +995,103 @@ class PTZController(
     }
 
     /**
+     * Mueve la cámara usando la **escala absoluta exacta de la interfaz Karelics**
+     * (ptzSetting.js: `ptz_set_abs_x` 0..3600, `ptz_set_abs_y` 0..900, `ptz_set_abs_zoom` 1..128).
+     *
+     * Envía `PTZ.start("PositionABS", x, y, zoom)` como décimas de grado:
+     * `arg1 = x/10`, `arg2 = y/10`, `arg3 = zoom`, `arg4 = speed`.
+     *
+     * @param panUnits Pan en décimas de grado (0..3600 = 0.0°..360.0°).
+     * @param tiltUnits Tilt en décimas de grado (0..900 = 0.0°..90.0°).
+     * @param zoom Zoom absoluto (1..128).
+     * @param speed Velocidad (`1..8`).
+     * @return `"OK"` o mensaje de error.
+     */
+    suspend fun moveToKarelicsPosition(
+        panUnits: Int,
+        tiltUnits: Int,
+        zoom: Int,
+        speed: Int = ABSOLUTE_POSITION_DEFAULT_SPEED,
+        timeoutMs: Long = ABSOLUTE_POSITION_TIMEOUT_MS
+    ): String {
+        if (panUnits !in KARELICS_PAN_UNIT_MIN..KARELICS_PAN_UNIT_MAX) {
+            return "Pan must be between $KARELICS_PAN_UNIT_MIN and $KARELICS_PAN_UNIT_MAX (tenths of degree)"
+        }
+        if (tiltUnits !in KARELICS_TILT_UNIT_MIN..KARELICS_TILT_UNIT_MAX) {
+            return "Tilt must be between $KARELICS_TILT_UNIT_MIN and $KARELICS_TILT_UNIT_MAX (tenths of degree)"
+        }
+        if (zoom !in KARELICS_ZOOM_MIN..KARELICS_ZOOM_MAX) {
+            return "Zoom must be between $KARELICS_ZOOM_MIN and $KARELICS_ZOOM_MAX"
+        }
+        if (speed !in 1..8) return "PTZ speed must be between 1 and 8"
+
+        val panDegrees = panUnits / KARELICS_UNITS_PER_DEGREE
+        val tiltDegrees = tiltUnits / KARELICS_UNITS_PER_DEGREE
+        Log.d(
+            ABSOLUTE_PTZ_LOG_TAG,
+            "Karelics PositionABS pan=$panUnits(\"$panDegrees°\") tilt=$tiltUnits(" +
+                "\"$tiltDegrees°\") zoom=$zoom speed=$speed"
+        )
+        return moveToPosition(
+            pan = panDegrees,
+            tilt = tiltDegrees,
+            zoom = zoom.toDouble(),
+            speed = speed,
+            timeoutMs = timeoutMs
+        )
+    }
+
+    /**
      * Mueve la cámara a la **Posición Protegida** (cámara apuntando hacia abajo / al suelo).
      *
      * Protege el lente óptico y térmico del viento, gravilla y luz solar durante desplazamientos.
+     * Usa la escala Karelics: conserva el pan actual (o [DEFAULT_FORWARD_PAN_UNITS]) y lleva el
+     * tilt a `y=900` (90° hacia abajo, límite máximo de tilt en Karelics) con `zoom=1`.
      *
      * @param speed Velocidad de movimiento (`1..8`, por defecto `8`).
-     * @param usePreset Se conserva por compatibilidad; Stow preserva el Pan y zoom actuales, y solo baja el Tilt.
+     * @param usePreset Se conserva por compatibilidad; Stow siempre usa tilt abajo en escala Karelics.
      * @return `"OK"` si la operación se ejecutó correctamente, o mensaje de error.
      */
     suspend fun moveToProtectedPosition(
         speed: Int = ABSOLUTE_POSITION_DEFAULT_SPEED,
         usePreset: Boolean = false
     ): String {
-        Log.d(ABSOLUTE_PTZ_LOG_TAG, "Stow requests tilt-only movement; preserving current pan/zoom (usePreset=$usePreset)")
-        val currentPosition = withContext(Dispatchers.IO) { queryCurrentPanAndZoom() }
-            ?: return "Could not read current PTZ pan/zoom; Stow was not sent to avoid a lateral or zoom move"
-
-        val currentPan = (((currentPosition.first + 180.0) % 360.0) + 360.0) % 360.0 - 180.0
         Log.d(
             ABSOLUTE_PTZ_LOG_TAG,
-            "Stow PositionABS pan=" + formatPtzDegrees(currentPan) +
-                " tilt=" + formatPtzDegrees(DEFAULT_PROTECTED_TILT) +
-                " zoom=" + formatPtzDegrees(currentPosition.second) + " speed=" + speed
+            "Stow requests tilt-only movement in Karelics scale; preserving current pan, zoom=1 (usePreset=$usePreset)"
         )
-        return moveToPosition(
-            pan = currentPan,
-            tilt = DEFAULT_PROTECTED_TILT,
-            zoom = currentPosition.second,
+        val currentPosition = withContext(Dispatchers.IO) { queryCurrentPanAndZoom() }
+        val panDegrees = if (currentPosition != null) {
+            (((currentPosition.first + 180.0) % 360.0) + 360.0) % 360.0 - 180.0
+        } else {
+            DEFAULT_FORWARD_PAN
+        }
+        val panUnits = normalizePanUnits((panDegrees * KARELICS_UNITS_PER_DEGREE).roundToInt())
+        Log.d(
+            ABSOLUTE_PTZ_LOG_TAG,
+            "Stow Karelics pan=$panUnits tilt=$DEFAULT_PROTECTED_TILT_UNITS zoom=$KARELICS_ZOOM_MIN speed=$speed"
+        )
+        return moveToKarelicsPosition(
+            panUnits = panUnits,
+            tiltUnits = DEFAULT_PROTECTED_TILT_UNITS,
+            zoom = KARELICS_ZOOM_MIN,
             speed = speed
         )
     }
 
+    /** Normaliza un pan en décimas de grado al rango 0..3600 de Karelics. */
+    private fun normalizePanUnits(panUnits: Int): Int {
+        val normalized = ((panUnits % KARELICS_PAN_UNIT_MAX) + KARELICS_PAN_UNIT_MAX) % KARELICS_PAN_UNIT_MAX
+        return normalized
+    }
+
     /**
-     * Moves the camera level toward the robot's forward direction.
+     * Mueve la cámara hacia el frente nivelado usando la escala absoluta de Karelics.
+     *
+     * Front: `x=900` (90°), `y=0` (nivelado), `zoom=1`.
      *
      * @param speed PTZ movement speed (1..8).
-     * @param usePreset When true, moves to [DEFAULT_FORWARD_PRESET]; otherwise uses the calibrated coordinates.
+     * @param usePreset When true, moves to [DEFAULT_FORWARD_PRESET]; otherwise uses the Karelics coordinates.
      */
     suspend fun moveToFrontPosition(
         speed: Int = ABSOLUTE_POSITION_DEFAULT_SPEED,
@@ -958,10 +1100,15 @@ class PTZController(
         return if (usePreset) {
             moveToPosition(presetIndex = DEFAULT_FORWARD_PRESET, speed = speed)
         } else {
-            moveToPosition(
-                pan = DEFAULT_FORWARD_PAN,
-                tilt = DEFAULT_FORWARD_TILT,
-                zoom = DEFAULT_FORWARD_ZOOM,
+            Log.d(
+                ABSOLUTE_PTZ_LOG_TAG,
+                "Front Karelics pan=$DEFAULT_FORWARD_PAN_UNITS tilt=$DEFAULT_FORWARD_TILT_UNITS " +
+                    "zoom=${KARELICS_ZOOM_MIN} speed=$speed"
+            )
+            moveToKarelicsPosition(
+                panUnits = DEFAULT_FORWARD_PAN_UNITS,
+                tiltUnits = DEFAULT_FORWARD_TILT_UNITS,
+                zoom = KARELICS_ZOOM_MIN,
                 speed = speed
             )
         }
@@ -975,17 +1122,45 @@ class PTZController(
         return moveToFrontPosition(speed, usePreset)
     }
 
+    /**
+     * Modos de orientación térmica, equivalentes a las opciones de `#attr_pic_flip` en
+     * camera.js: valor 0 = sin rotación, 1 = 90° horario, 3 = Flip 180°, 2 = 90° antihorario.
+     *
+     * `Flip` solo se activa en el modo 180°; `Rotate90` toma el número del modo.
+     */
+    enum class ThermalFlipMode(val flip: Boolean, val rotate90: Int) {
+        NONE(false, 0),
+        CLOCKWISE_90(false, 1),
+        FLIP_180(true, 0),
+        CLOCKWISE_270(false, 2);
+
+        companion object {
+            fun from(flip: Boolean, rotate90: Int): ThermalFlipMode = when {
+                flip -> FLIP_180
+                rotate90 == 1 -> CLOCKWISE_90
+                rotate90 == 2 -> CLOCKWISE_270
+                else -> NONE
+            }
+        }
+    }
+
     companion object {
         private const val THERMAL_LOG_TAG = "ThermalReading"
         private const val THERMAL_VIDEO_CHANNEL = 2
         private const val THERMAL_API_COORDINATE_MAX = 8192
-        private val THERMAL_PALETTE_VALUES = setOf(
-            "WhiteHot", "BlackHot", "IronRed", "Rainbow1", "Fulgurite", "Rainbow2",
-            "Sky", "MidGray", "GrayRed", "PurpleOrange", "Special", "WarningRed",
-            "IceFire", "CyanRed", "Special2", "GradientRed", "GradientGreen",
-            "GradientBlue", "WarningGreen", "WarningBlue"
+        private val THERMAL_PALETTE_VALUES = linkedSetOf(
+            "WhiteHot", "BlackHot", "IronRed", "Rainbow", "Lava", "RainbowEx",
+            "Fusion", "BluishRed", "Amber", "AmberReversed", "IceBlue",
+            "HighContrast", "GrayReversed", "HighTempRed", "LowTempBlue",
+            "HotIron", "Medical", "Arctic", "Tint"
         )
-        private val THERMAL_STYLE_VALUES = setOf("Gentle", "Standard", "Flamboyant")
+        private val THERMAL_STYLE_VALUES = linkedSetOf("Gentle", "Standard", "Flamboyant")
+
+        /** `VideoInFFC.Modes`: la cámara expone Manual y Auto. */
+        val THERMAL_FFC_MODES: Set<String> = linkedSetOf("Manual", "Auto")
+
+        /** `VideoInFFC.TemperMode.Levels` (B = Low/Middle/High en camera.js). */
+        val THERMAL_TEMPER_MODE_LEVELS: Set<String> = linkedSetOf("Low", "Middle", "High")
 
         private const val ABSOLUTE_PTZ_LOG_TAG = "AbsolutePTZ"
         const val ABSOLUTE_POSITION_SCHEME = "http"
@@ -995,28 +1170,44 @@ class PTZController(
         const val ABSOLUTE_STATUS_ACTION = "getStatus"
         /** Matches the PTZ channel used by the working directional movement commands. */
         const val ABSOLUTE_POSITION_CHANNEL = 1
+
+        // --- Escala absoluta idéntica a la interfaz Karelics (ptzSetting.js) ---
+        // ptz_set_abs_x  : 0..3600  (décimas de grado => 0.0°..360.0°)
+        // ptz_set_abs_y  : 0..900   (décimas de grado => 0.0°..90.0°)
+        // ptz_set_abs_zoom: 1..128
+        const val KARELICS_PAN_UNIT_MIN = 0
+        const val KARELICS_PAN_UNIT_MAX = 3600
+        const val KARELICS_TILT_UNIT_MIN = 0
+        const val KARELICS_TILT_UNIT_MAX = 900
+        const val KARELICS_ZOOM_MIN = 1
+        const val KARELICS_ZOOM_MAX = 128
+        const val KARELICS_UNITS_PER_DEGREE = 10.0
+
         const val ABSOLUTE_PAN_MIN_DEGREES = -180.0
         const val ABSOLUTE_PAN_MAX_DEGREES = 180.0
         const val ABSOLUTE_TILT_MIN_DEGREES = 0.0
         const val ABSOLUTE_TILT_MAX_DEGREES = 90.0
-        const val ABSOLUTE_ZOOM_MIN = 1.0
-        const val ABSOLUTE_ZOOM_MAX = 30.0
+        const val ABSOLUTE_ZOOM_MIN = KARELICS_ZOOM_MIN.toDouble()
+        const val ABSOLUTE_ZOOM_MAX = KARELICS_ZOOM_MAX.toDouble()
         const val ABSOLUTE_POSITION_DEFAULT_SPEED = 8
         const val ABSOLUTE_POSITION_TIMEOUT_MS = 5_000L
 
-        /** Front position is the robot's neutral 90-degree heading. */
+        /** Front position is the robot's neutral 90-degree heading (Karelics x=900). */
         const val DEFAULT_FORWARD_PAN_BASE = 90.0
         const val FRONT_PAN_OFFSET = 0.0
         const val DEFAULT_FORWARD_PAN = DEFAULT_FORWARD_PAN_BASE + FRONT_PAN_OFFSET
+        const val DEFAULT_FORWARD_PAN_UNITS = (DEFAULT_FORWARD_PAN * KARELICS_UNITS_PER_DEGREE).toInt()
 
-        /** Stow tilt in degrees; 90 degrees points straight down. */
+        /** Stow tilt in degrees; 90 degrees points straight down (Karelics y=900). */
         const val DEFAULT_PROTECTED_TILT = 90.0
+        const val DEFAULT_PROTECTED_TILT_UNITS = (DEFAULT_PROTECTED_TILT * KARELICS_UNITS_PER_DEGREE).toInt()
 
         /** Default Stow preset index retained for compatibility with older callers. */
         const val DEFAULT_PROTECTED_PRESET = 1
 
         /** Front tilt in degrees; 0 degrees is level. */
         const val DEFAULT_FORWARD_TILT = 0.0
+        const val DEFAULT_FORWARD_TILT_UNITS = 0
 
         /** Default Front zoom (1x). */
         const val DEFAULT_FORWARD_ZOOM = 1.0

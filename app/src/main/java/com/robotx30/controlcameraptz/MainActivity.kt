@@ -631,30 +631,45 @@ class MainActivity : AppCompatActivity() {
         val periodInput = findViewById<EditText>(R.id.etThermalFfcPeriod) ?: return
         val applyButton = findViewById<Button>(R.id.btnApplyThermalSettings) ?: return
         val status = findViewById<TextView>(R.id.tvThermalSettingsStatus) ?: return
+        val ffcModeSpinner = findViewById<Spinner>(R.id.spinnerThermalFfcMode)
+        val lensInitButton = findViewById<Button>(R.id.btnThermalLensInit)
 
+        // Paletas / pseudo-color tal como las publica la interfaz Karelics
+        // (camera.js -> mapa `y` de `attr_picture`, y `VideoInColor.Style.SupportList`).
         val palettes = listOf(
             "White Hot" to "WhiteHot",
             "Black Hot" to "BlackHot",
             "Iron Red" to "IronRed",
-            "Rainbow 1" to "Rainbow1",
-            "Fulgurite" to "Fulgurite",
-            "Rainbow 2" to "Rainbow2",
-            "Sky" to "Sky",
-            "Mid Gray" to "MidGray",
-            "Gray Red" to "GrayRed",
-            "Purple Orange" to "PurpleOrange",
-            "Special" to "Special",
-            "Warning Red" to "WarningRed",
-            "Ice Fire" to "IceFire",
-            "Cyan Red" to "CyanRed",
-            "Special 2" to "Special2",
-            "Gradient Red" to "GradientRed",
-            "Gradient Green" to "GradientGreen",
-            "Gradient Blue" to "GradientBlue",
-            "Warning Green" to "WarningGreen",
-            "Warning Blue" to "WarningBlue"
+            "Rainbow" to "Rainbow",
+            "Lava" to "Lava",
+            "Rainbow Ex" to "RainbowEx",
+            "Fusion" to "Fusion",
+            "Bluish Red" to "BluishRed",
+            "Amber" to "Amber",
+            "Amber Reversed" to "AmberReversed",
+            "Ice Blue" to "IceBlue",
+            "High Contrast" to "HighContrast",
+            "Gray Reversed" to "GrayReversed",
+            "High Temp Red" to "HighTempRed",
+            "Low Temp Blue" to "LowTempBlue",
+            "Hot Iron" to "HotIron",
+            "Medical" to "Medical",
+            "Arctic" to "Arctic",
+            "Tint" to "Tint"
         )
         val styles = listOf("Gentle", "Standard", "Flamboyant")
+
+        // `#attr_pic_flip` de camera.js: los valores de opción son 0, 1, 3 y 2
+        // (0 = sin rotación, 1 = 90° horario, 3 = Flip 180°, 2 = 90° antihorario).
+        val flipLabels = listOf("No flip (0)", "Clockwise 90° (1)", "Flip 180° (3)", "Counter-clockwise 90° (2)")
+        val flipModes = listOf(
+            PTZController.ThermalFlipMode.NONE,
+            PTZController.ThermalFlipMode.CLOCKWISE_90,
+            PTZController.ThermalFlipMode.FLIP_180,
+            PTZController.ThermalFlipMode.CLOCKWISE_270
+        )
+        val ffcModes = listOf("Auto", "Manual")
+
         fun attachOptions(spinner: Spinner, labels: List<String>) {
             spinner.adapter = ArrayAdapter(this, R.layout.spinner_view_mode_item, labels).apply {
                 setDropDownViewResource(R.layout.spinner_view_mode_dropdown_item)
@@ -662,10 +677,22 @@ class MainActivity : AppCompatActivity() {
         }
         attachOptions(paletteSpinner, palettes.map { it.first })
         attachOptions(styleSpinner, styles)
-        attachOptions(flipSpinner, listOf("0°", "180°"))
+        attachOptions(flipSpinner, flipLabels)
+        ffcModeSpinner?.let { attachOptions(it, ffcModes) }
         paletteSpinner.setSelection(0)
         styleSpinner.setSelection(1)
         flipSpinner.setSelection(0)
+        ffcModeSpinner?.setSelection(0)
+
+        // En modo Manual la web Karelics oculta el periodo de FFC.
+        ffcModeSpinner?.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                periodInput.isEnabled = ffcModes.getOrElse(position) { "Auto" } != "Manual"
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
         sharpnessSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 sharpnessLabel.text = "Sharpness: " + progress + "/15"
@@ -674,9 +701,27 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
+        lensInitButton?.setOnClickListener {
+            lensInitButton.isEnabled = false
+            status.text = "Running thermal lens init..."
+            status.setTextColor(Color.WHITE)
+            lifecycleScope.launch {
+                val result = ptzController.thermalLensInit()
+                lensInitButton.isEnabled = true
+                if (result == "OK") {
+                    status.text = "Thermal lens init done"
+                    status.setTextColor(Color.parseColor("#00FF88"))
+                } else {
+                    status.text = "Error: " + result
+                    status.setTextColor(Color.parseColor("#FF6666"))
+                }
+            }
+        }
+
         applyButton.setOnClickListener {
+            val ffcMode = ffcModes.getOrElse(ffcModeSpinner?.selectedItemPosition ?: 0) { "Auto" }
             val ffcPeriod = periodInput.text.toString().toIntOrNull()
-            if (ffcPeriod == null || ffcPeriod !in 1..86400) {
+            if (ffcMode != "Manual" && (ffcPeriod == null || ffcPeriod !in 1..86400)) {
                 status.text = "Error: FFC period must be 1-86400 seconds"
                 status.setTextColor(Color.parseColor("#FF6666"))
                 return@setOnClickListener
@@ -684,12 +729,22 @@ class MainActivity : AppCompatActivity() {
             applyButton.isEnabled = false
             status.text = "Applying thermal settings..."
             status.setTextColor(Color.WHITE)
-            val palette = palettes[paletteSpinner.selectedItemPosition.coerceIn(palettes.indices)].second
+            val paletteIndex = paletteSpinner.selectedItemPosition.coerceIn(palettes.indices)
+            val palette = palettes[paletteIndex].second
             val style = styles[styleSpinner.selectedItemPosition.coerceIn(styles.indices)]
             val sharpness = sharpnessSeekBar.progress
-            val flip = flipSpinner.selectedItemPosition == 1
+            val flipMode = flipModes[
+                flipSpinner.selectedItemPosition.coerceIn(flipModes.indices)
+            ]
             lifecycleScope.launch {
-                val result = ptzController.applyThermalSettings(palette, style, sharpness, flip, ffcPeriod)
+                val result = ptzController.applyThermalSettings(
+                    palette = palette,
+                    style = style,
+                    sharpness = sharpness,
+                    flipMode = flipMode,
+                    ffcPeriodSeconds = ffcPeriod,
+                    ffcMode = ffcMode
+                )
                 applyButton.isEnabled = true
                 if (result == "OK") {
                     status.text = "Thermal settings applied"
